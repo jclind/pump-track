@@ -49,4 +49,21 @@ describe('FriendsList pagination', () => {
     expect(await screen.findByText('Friend 2')).toBeTruthy()
     await waitFor(() => expect(screen.getByText('Load More')).toBeEnabled())
   })
+
+  it('shows the page and keeps Load More when the count is unknown', async () => {
+    vi.mocked(getFriends).mockResolvedValueOnce({
+      friendsData: [friend(1)],
+      numFriends: null,
+      lastDoc: null,
+    } as never)
+
+    render(
+      <MemoryRouter>
+        <FriendsList setNumFriends={() => {}} />
+      </MemoryRouter>
+    )
+
+    expect(await screen.findByText('Friend 1')).toBeTruthy()
+    expect(screen.getByText('Load More')).toBeEnabled()
+  })
 })

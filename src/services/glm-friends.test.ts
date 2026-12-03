@@ -5,7 +5,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const calls = vi.hoisted(() => [] as { name: string; payload: unknown }[])
 // When set, the next call with this name rejects with it
 const failures = vi.hoisted(() => new Map<string, Error>())
-const countCalls = vi.hoisted(() => ({ n: 0 }))
+const countCalls = vi.hoisted(() => ({ n: 0, fail: false }))
+// The friend docs the next getDocs returns
+const pageDocs = vi.hoisted(() => [] as object[])
 
 vi.mock('./firestore', () => ({
   auth: { currentUser: { uid: 'curr-uid' } },
@@ -33,9 +35,13 @@ vi.mock('firebase/firestore', () => ({
   doc: () => ({}),
   getCountFromServer: async () => {
     countCalls.n++
+    if (countCalls.fail) throw new Error('offline')
     return { data: () => ({ count: 3 }) }
   },
-  getDocs: async () => ({ docs: [], forEach: () => {} }),
+  getDocs: async () => {
+    const docs = pageDocs.map(data => ({ data: () => data }))
+    return { docs, forEach: (fn: (d: unknown) => void) => docs.forEach(fn) }
+  },
   limit: () => ({}),
   orderBy: () => ({}),
   query: () => ({}),
@@ -58,6 +64,8 @@ beforeEach(() => {
   calls.length = 0
   failures.clear()
   countCalls.n = 0
+  countCalls.fail = false
+  pageDocs.length = 0
 })
 
 describe('cancelFriendRequest', () => {
@@ -121,6 +129,14 @@ describe('friend counts', () => {
     const res = await getFriends()
     expect(res.numFriends).toBe(3)
     expect(countCalls.n).toBe(1)
+  })
+
+  it('keeps the page when only the count fails', async () => {
+    pageDocs.push({ friendUID: 'uid-of-sam', date: 1 })
+    countCalls.fail = true
+    const res = await getFriends()
+    expect(res.friendsData).toEqual([{ friendUID: 'uid-of-sam', date: 1 }])
+    expect(res.numFriends).toBeNull()
   })
 
   it("doesn't count friends for request lists", async () => {

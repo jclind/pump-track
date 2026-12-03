@@ -28,9 +28,10 @@ const FriendsList = ({ setNumFriends }: FriendsListProps) => {
     const updatedFriends = [...friends, ...res.friendsData]
     setLastDoc(res.lastDoc)
     setFriends(updatedFriends)
-    // An empty page also ends the list, so a failed load can't loop.
+    // An empty page also ends the list, so a failed load can't loop. A null
+    // count means the total is unknown, so only an empty page ends the list.
     if (
-      res.numFriends <= updatedFriends.length ||
+      (res.numFriends !== null && res.numFriends <= updatedFriends.length) ||
       res.friendsData.length === 0
     ) {
       setIsMoreData(false)

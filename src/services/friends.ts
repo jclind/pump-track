@@ -105,7 +105,7 @@ const getListFromFriendsCollection = async (
 ): Promise<
   | {
       friends: FriendsData[]
-      numFriends: number
+      numFriends: number | null
       newLastDoc: QueryDocumentSnapshot<DocumentData, DocumentData> | null
     }
   | undefined
@@ -119,7 +119,15 @@ const getListFromFriendsCollection = async (
       q = query(q, startAfter(lastDoc))
     }
     const userFriendsSnapshot = await getDocs(q)
-    const numFriends = countFriends ? await countFriendsOf(uid) : 0
+    // The count needs the server, while the page can come from the offline
+    // cache. If only the count fails, keep the page and leave the total null.
+    let numFriends: number | null = 0
+    if (countFriends) {
+      numFriends = await countFriendsOf(uid).catch(error => {
+        console.log(error)
+        return null
+      })
+    }
     const friends: FriendsData[] = []
     const newLastDoc =
       userFriendsSnapshot.docs[userFriendsSnapshot.docs.length - 1]
@@ -160,12 +168,12 @@ export const getFriends = async <B extends boolean | undefined>(
   B extends true
     ? {
         friendsData: CombinedFriendsData[]
-        numFriends: number
+        numFriends: number | null
         lastDoc: QueryDocumentSnapshot<DocumentData, DocumentData> | null
       }
     : {
         friendsData: FriendsData[]
-        numFriends: number
+        numFriends: number | null
         lastDoc: QueryDocumentSnapshot<DocumentData, DocumentData> | null
       }
 > => {
