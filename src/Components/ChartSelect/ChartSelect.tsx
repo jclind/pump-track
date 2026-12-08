@@ -95,6 +95,7 @@ const ChartSelect = ({
       value={selectedOption}
       onChange={handleSelectChange}
       placeholder='Select Exercise...'
+      aria-label='Exercise'
     />
   )
 }

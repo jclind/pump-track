@@ -56,6 +56,7 @@ const ExerciseItem = ({
   return (
     <TextareaAutosize
       className={`exercise ${isFocused ? 'focused' : 'blurred'}`}
+      aria-label='Exercise'
       value={editedStr}
       onChange={e => setEditedStr(e.target.value)}
       onFocus={handleFocus}
@@ -98,6 +99,7 @@ const WorkoutTitle = ({ title, handleUpdateTitle }: WorkoutTitleProps) => {
   return (
     <input
       className={`workout-title ${isFocused ? 'focused' : 'blurred'}`}
+      aria-label='Workout title'
       value={editedStr}
       onChange={e => {
         setEditedStr(e.target.value)
