@@ -85,16 +85,18 @@ test('a slow load hides the overlay without signing anyone out', () => {
   )
 })
 
-test('the loading timeout never fires during sign-in', () => {
+test('an open Google popup never shows the overlay or the timeout toast', () => {
   vi.useFakeTimers()
   const toastError = vi.spyOn(toast, 'error')
   // The Google popup stays open
   vi.mocked(signupWithGoogle).mockReturnValueOnce(new Promise(() => {}))
   const { container } = renderApp()
+  act(() => authListener(null))
+  act(() => vi.advanceTimersByTime(200))
   fireEvent.click(screen.getByText(/Sign In With Google/))
 
   act(() => vi.advanceTimersByTime(60000))
-  expect(overlay(container)).toHaveClass('visible')
+  expect(overlay(container)).toHaveClass('hidden')
   expect(toastError).not.toHaveBeenCalled()
 })
 
