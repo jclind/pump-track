@@ -20,13 +20,19 @@ import { UserProfileDataType } from '../types'
 import { PUMP_TRACK_LS_USERNAME } from './PUMP_TRACK_LS'
 import toast from 'react-hot-toast'
 import { httpsCallable } from 'firebase/functions'
-
-const errorMessage = (error: unknown): string =>
-  (error as { message?: string } | null)?.message || String(error)
+import { errorMessage, signInErrorMessage } from '../util/errorMessage'
 
 const reportError = (error: unknown) => {
   console.log(error)
   toast.error(errorMessage(error), { position: 'bottom-center' })
+}
+
+// Closing the Google popup, or opening a second one, shows nothing.
+const reportSignInError = (error: unknown) => {
+  const message = signInErrorMessage(error)
+  if (!message) return
+  console.log(error)
+  toast.error(message, { position: 'bottom-center' })
 }
 
 // Settles when the sign-up in progress has written the username. Signing in
@@ -94,13 +100,19 @@ const completeSignup = async (user: User) => {
   await setDoc(userProfileDocRef, userProfileData)
 }
 
-export const signupWithGoogle = async (testAccount?: TestAccount) => {
+// onCredential runs once Google has handed back a user, before the profile
+// work starts, so the caller can show progress for that part only.
+export const signupWithGoogle = async (
+  testAccount?: TestAccount,
+  onCredential?: () => void
+) => {
   let finishSignup = () => {}
   signupFinished = new Promise(resolve => {
     finishSignup = resolve
   })
   try {
     const cred = await signInWithGoogle(testAccount)
+    onCredential?.()
     try {
       await completeSignup(cred.user)
     } catch (error) {
@@ -110,7 +122,7 @@ export const signupWithGoogle = async (testAccount?: TestAccount) => {
       throw error
     }
   } catch (error) {
-    reportError(error)
+    reportSignInError(error)
   } finally {
     finishSignup()
   }

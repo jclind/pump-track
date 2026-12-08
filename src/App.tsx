@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import Modal from 'react-modal'
 import { auth, emulatorsOn } from './services/firestore'
 import { AiFillGoogleCircle } from 'react-icons/ai'
@@ -25,6 +25,7 @@ import Friends from './Pages/Friends/Friends'
 import IncomingRequests from './Components/FriendsPage/IncomingRequests/IncomingRequests'
 import OutgoingRequests from './Components/FriendsPage/OutgoingRequests/OutgoingRequests'
 import NotFound from './Components/NotFound/NotFound'
+import { signInErrorMessage } from './util/errorMessage'
 
 import * as Sentry from '@sentry/react'
 
@@ -46,23 +47,35 @@ Sentry.init({
 
 Modal.setAppElement('#root')
 
+// idle: nothing running. waiting: the Google popup is open. finishing: Google
+// returned a user and the profile is loading or being created.
+type SignInPhase = 'idle' | 'waiting' | 'finishing'
+
+// Firebase takes 8 to 10 s to notice a closed popup. The page getting focus
+// back is a faster sign, so the button frees itself this long after that.
+const POPUP_FOCUS_RESET_MS = 500
+
 function App() {
   const [user, setUser] = useState<User | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
 
-  const [loginLoading, setLoginLoading] = useState(false)
+  const [signInPhase, setSignInPhase] = useState<SignInPhase>('idle')
+  // Counts clicks, so a superseded sign-in can't change the button.
+  const signInAttempt = useRef(0)
+  const signInFinishing = signInPhase === 'finishing'
 
   const [showLoadingOverlay, setShowLoadingOverlay] = useState(true)
 
   useEffect(() => {
-    if (authLoading || loginLoading) {
+    if (authLoading || signInFinishing) {
       setShowLoadingOverlay(true)
     } else {
-      setTimeout(() => {
+      const timeoutId = setTimeout(() => {
         setShowLoadingOverlay(false)
       }, 100)
+      return () => clearTimeout(timeoutId)
     }
-  }, [authLoading, loginLoading])
+  }, [authLoading, signInFinishing])
 
   useEffect(() => {
     const unsubscribe = auth.onAuthStateChanged(userInstance => {
@@ -84,11 +97,12 @@ function App() {
     return () => unsubscribe()
   }, [])
 
-  // Gives up on the overlay if loading hangs. Sign-in is left out: the Google
-  // popup and a cold-starting setUsername can each take longer than this, and
-  // the sign-in reports its own errors.
+  // Gives up on the overlay if loading hangs. The overlay never covers the
+  // Google popup, so this only times the page load and the profile work after
+  // Google returns. A sign-up still running when it fires signs the user in
+  // through the auth listener once it finishes.
   useEffect(() => {
-    if (!showLoadingOverlay || loginLoading) return
+    if (!showLoadingOverlay) return
     const timeoutId = setTimeout(() => {
       toast.error('Loading is taking too long. Try refreshing.', {
         position: 'bottom-center',
@@ -96,21 +110,45 @@ function App() {
       setShowLoadingOverlay(false)
     }, 10000)
     return () => clearTimeout(timeoutId)
-  }, [showLoadingOverlay, loginLoading])
+  }, [showLoadingOverlay])
 
+  // Closing the popup gives the page focus back long before Firebase rejects.
+  // The popup promise stays pending, so a late success still signs in.
+  useEffect(() => {
+    if (signInPhase !== 'waiting') return
+    let timeoutId: ReturnType<typeof setTimeout> | undefined
+    const onFocus = () => {
+      clearTimeout(timeoutId)
+      timeoutId = setTimeout(() => {
+        setSignInPhase(phase => (phase === 'waiting' ? 'idle' : phase))
+      }, POPUP_FOCUS_RESET_MS)
+    }
+    window.addEventListener('focus', onFocus)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      clearTimeout(timeoutId)
+    }
+  }, [signInPhase])
+
+  // A second click opens a new popup, and Firebase cancels the first one with
+  // auth/cancelled-popup-request, which shows nothing.
   const handleSignup = (testAccount?: TestAccount) => {
-    setLoginLoading(true)
-    signupWithGoogle(testAccount)
-      .then(() => {
-        setLoginLoading(false)
-      })
+    const attempt = ++signInAttempt.current
+    const isCurrent = () => signInAttempt.current === attempt
+    // Test accounts skip the popup, so they go straight to the overlay.
+    setSignInPhase(testAccount ? 'finishing' : 'waiting')
+    signupWithGoogle(testAccount, () => {
+      if (isCurrent()) setSignInPhase('finishing')
+    })
       .catch(err => {
-        toast.error(err?.message || String(err), {
-          position: 'bottom-center',
-        })
-        setLoginLoading(false)
+        const message = signInErrorMessage(err)
+        if (message) toast.error(message, { position: 'bottom-center' })
+      })
+      .finally(() => {
+        if (isCurrent()) setSignInPhase('idle')
       })
   }
+  const waitingForGoogle = signInPhase === 'waiting'
 
   return (
     <div className='App'>
@@ -183,11 +221,23 @@ function App() {
         <main className='login-container'>
           <h1>Pump Track</h1>
           <button
+            type='button'
             className='btn-no-styles google-signup-btn'
             onClick={() => handleSignup()}
-            disabled={loginLoading}
+            disabled={signInFinishing}
+            aria-busy={waitingForGoogle}
           >
-            <AiFillGoogleCircle className='icon' /> Sign In With Google
+            <AiFillGoogleCircle className='icon' aria-hidden />
+            {/* Both labels share one grid cell, so the button keeps the width
+                of the longer one in every state. */}
+            <span className='label-stack'>
+              <span className={waitingForGoogle ? 'label-hidden' : undefined}>
+                Sign In With Google
+              </span>
+              <span className={waitingForGoogle ? undefined : 'label-hidden'}>
+                Waiting for Google…
+              </span>
+            </span>
           </button>
           {emulatorsOn && (
             <>
