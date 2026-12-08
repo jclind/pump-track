@@ -36,4 +36,5 @@ jobs:
       - run: npm run typecheck:test
       - run: npm run build
       - run: npm --prefix functions run build
+      - run: npm --prefix functions test
       - run: npm run test:run

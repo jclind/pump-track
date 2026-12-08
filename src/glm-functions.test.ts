@@ -159,6 +159,13 @@ const h = vi.hoisted(() => {
 vi.mock(
   '../functions/node_modules/firebase-functions/lib/esm/v1/index.mjs',
   () => ({
+    // index.ts re-exports the image resize trigger. Its builder chain only
+    // needs to return something here; it is tested in functions/.
+    region: () => ({
+      runWith: () => ({
+        storage: { object: () => ({ onFinalize: (fn: any) => fn }) },
+      }),
+    }),
     https: {
       // unwrap onCall so the raw handler (data, context) can be invoked
       onCall: (fn: any) => fn,

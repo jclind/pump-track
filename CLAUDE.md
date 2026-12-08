@@ -13,3 +13,4 @@
 - Two users at once: sign in as one at `127.0.0.1:3000` and the other at `localhost:3000`. The two addresses keep separate sign-ins in the same browser.
 - The emulators run `firestore.rules` and the functions from this checkout, and reload rules on save. They can't show real cold starts or real Google sign-in, so do one real sign-in on prod after a promotion that touches sign-in.
 - Test accounts live in `src/services/testAccounts.ts`, their workouts in `scripts/seed-emulators.mjs`.
+- `npm --prefix functions test` runs the image resize unit tests. `npm --prefix functions run test:emulator` starts the Storage and Functions emulators, uploads test images, and checks the 200x200 copies. It uses the default emulator ports, so stop `dev:emu` first.

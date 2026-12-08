@@ -730,3 +730,5 @@ export const updateTotalWorkoutsAndExercises = functions.https.onCall(
     })
   }
 )
+
+export { generateResizedImage } from './resizeImages'
