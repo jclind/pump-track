@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useId, useState } from 'react'
 import './FormInput.scss'
 import { AiFillCloseCircle } from 'react-icons/ai'
 import {
@@ -69,9 +69,12 @@ const FormInput = ({
     }
   }
 
+  const generatedID = useId()
+  const id = inputID ?? generatedID
+
   return (
     <div className='input-container'>
-      <label className={faded ? 'fade' : ''}>
+      <label htmlFor={id} className={faded ? 'fade' : ''}>
         {label}
         {LabelInfo && LabelInfo}
       </label>
@@ -86,7 +89,7 @@ const FormInput = ({
           onKeyDown={handleKeyPress}
           placeholder={placeholder}
           ref={inputRef}
-          id={inputID}
+          id={id}
         />
         {isFocused && val ? (
           <button

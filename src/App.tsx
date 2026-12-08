@@ -180,7 +180,7 @@ function App() {
           />
         </Routes>
       ) : (
-        <div className='login-container'>
+        <main className='login-container'>
           <h1>Pump Track</h1>
           <button
             className='btn-no-styles google-signup-btn'
@@ -208,7 +208,7 @@ function App() {
               </button>
             </>
           )}
-        </div>
+        </main>
       )}
     </div>
   )

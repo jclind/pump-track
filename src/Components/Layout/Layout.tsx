@@ -9,7 +9,7 @@ const Layout = ({ children }: LayoutProps) => {
   return (
     <>
       <Nav />
-      {children}
+      <main className='layout-main'>{children}</main>
     </>
   )
 }
