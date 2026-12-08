@@ -119,6 +119,14 @@ label.fade {
 
   width: 100%;
 
+  // Keeps the page laid out as if <main> were not there.
+  > main.layout-main {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+  }
+
   button.google-signup-btn {
     display: flex;
     justify-content: center;
