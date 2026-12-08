@@ -208,6 +208,83 @@ describe('signupWithGoogle', () => {
   })
 })
 
+describe('signupWithGoogle when the popup fails', () => {
+  const authError = (code: string) =>
+    Object.assign(new Error(`Firebase: Error (${code}).`), { code })
+
+  it('shows no toast when the user closes the popup', async () => {
+    vi.mocked(signInWithPopup).mockRejectedValueOnce(
+      authError('auth/popup-closed-by-user')
+    )
+    await signupWithGoogle()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(setDoc).not.toHaveBeenCalled()
+  })
+
+  it('cancels the first popup silently when a second click opens another', async () => {
+    let cancelFirst = () => {}
+    vi.mocked(signInWithPopup).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          cancelFirst = () => reject(authError('auth/cancelled-popup-request'))
+        })
+    )
+    const first = signupWithGoogle()
+    const second = signupWithGoogle()
+    cancelFirst()
+    await Promise.all([first, second])
+    expect(toast.error).not.toHaveBeenCalled()
+    // The second popup signed in and created the profile once
+    expect(setDoc).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows nothing for auth/user-cancelled', async () => {
+    vi.mocked(signInWithPopup).mockRejectedValueOnce(
+      authError('auth/user-cancelled')
+    )
+    await signupWithGoogle()
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('tells the user to allow pop-ups when the popup is blocked', async () => {
+    vi.mocked(signInWithPopup).mockRejectedValueOnce(
+      authError('auth/popup-blocked')
+    )
+    await signupWithGoogle()
+    expect(toast.error).toHaveBeenCalledWith(
+      'Allow pop-ups for this site to sign in',
+      expect.anything()
+    )
+  })
+
+  it('lets a username lookup go on after a closed popup', async () => {
+    vi.mocked(signInWithPopup).mockRejectedValueOnce(
+      authError('auth/popup-closed-by-user')
+    )
+    await signupWithGoogle()
+    await expect(getUsername()).resolves.toBeUndefined()
+  })
+
+  it('reports the credential before the profile work starts', async () => {
+    const events: string[] = []
+    vi.mocked(setDoc).mockImplementationOnce(async ref => {
+      events.push('profile')
+      profiles.add((ref as unknown as { id: string }).id)
+    })
+    await signupWithGoogle(undefined, () => events.push('credential'))
+    expect(events).toEqual(['credential', 'profile'])
+  })
+
+  it('never reports a credential when the popup closes', async () => {
+    vi.mocked(signInWithPopup).mockRejectedValueOnce(
+      authError('auth/popup-closed-by-user')
+    )
+    const onCredential = vi.fn()
+    await signupWithGoogle(undefined, onCredential)
+    expect(onCredential).not.toHaveBeenCalled()
+  })
+})
+
 describe('signupWithGoogle with a test account', () => {
   it('still uses the Google popup when the emulators are off', async () => {
     await signupWithGoogle({
