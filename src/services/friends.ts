@@ -1,330 +1,474 @@
+// Friends data layer (backend overhaul plan, PR row 11). One document per
+// pair in `friendships/{pairId}`, written by the client. One listener per
+// signed-in user holds every pair that user is in, and every friends screen
+// reads from it.
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   DocumentData,
   QueryDocumentSnapshot,
+  Timestamp,
   collection,
+  deleteDoc,
   doc,
-  getCountFromServer,
+  getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
+  serverTimestamp,
+  setDoc,
   startAfter,
+  updateDoc,
+  where,
 } from 'firebase/firestore'
-import { getUIDFromUsername, getUsername } from './auth'
-import { auth, db, firebaseFunctions } from './firestore'
-import { CombinedFriendsData, FriendsData, UserProfileDataType } from '../types'
-import toast from 'react-hot-toast'
-import { httpsCallable } from 'firebase/functions'
+import { onAuthStateChanged } from 'firebase/auth'
+import { getUIDFromUsername } from './auth'
+import { auth, db } from './firestore'
 import {
-  FRIENDS,
-  INCOMING_FRIEND_REQUESTS,
-  OUTGOING_FRIEND_REQUESTS,
-} from '../assets/globalVars/userProfileCollections'
+  CombinedFriendsData,
+  FriendsStatusType,
+  UserProfileDataType,
+} from '../types'
 
 const NOT_SIGNED_IN = 'You need to be signed in to do that.'
 const USER_NOT_FOUND = "Couldn't find that user."
+export const FRIEND_CHANGED = 'That request changed on another device.'
+export const OFFLINE = "You're offline. This will save when you're back."
 
-const callFunction = (name: string, data: object) =>
-  httpsCallable(firebaseFunctions, name)(data)
-
-const reportError = (error: unknown) => {
-  console.log(error)
-  const message = (error as { message?: string } | null)?.message
-  toast.error(message || String(error), { position: 'bottom-center' })
+export type Friendship = {
+  pairId: string
+  other: string
+  status: 'pending' | 'accepted'
+  requester: string
+  recipient: string
+  // ms. A pending local write has no server time yet, so this is an estimate.
+  date: number
 }
 
-export const getFriendshipStatus = async (friendUsername: string) => {
-  const currUID = auth?.currentUser?.uid
-  const friendUID = await getUIDFromUsername(friendUsername)
+type FriendshipsState = {
+  uid: string | null
+  ready: boolean
+  error: string | null
+  friends: Friendship[]
+  incoming: Friendship[]
+  outgoing: Friendship[]
+}
 
-  if (currUID && friendUID) {
-    const cloudGetFriendshipStatus = httpsCallable(
-      firebaseFunctions,
-      'getFriendshipStatus'
-    )
-    const statusRes: any = await cloudGetFriendshipStatus({
-      currUID,
-      friendUID,
-    })
+const emptyState = (uid: string | null): FriendshipsState => ({
+  uid,
+  ready: uid === null,
+  error: null,
+  friends: [],
+  incoming: [],
+  outgoing: [],
+})
 
-    const status = statusRes.data
+export const pairOf = (a: string, b: string) => [a, b].sort().join('_')
 
-    if (['friends', 'incoming', 'outgoing', 'not_friends'].includes(status)) {
-      return status
+const errorCode = (error: unknown) =>
+  (error as { code?: string } | null)?.code?.replace(/^firestore\//, '')
+
+// Maps a failed friend write to the message the user sees (plan §2.6).
+export const friendErrorMessage = (error: unknown) => {
+  const code = errorCode(error)
+  if (code === 'permission-denied') return FRIEND_CHANGED
+  if (code === 'unavailable') return OFFLINE
+  const message = (error as { message?: string } | null)?.message
+  return message || String(error)
+}
+
+const toMillis = (value: unknown) =>
+  value instanceof Timestamp
+    ? value.toMillis()
+    : typeof (value as { toMillis?: () => number })?.toMillis === 'function'
+    ? (value as { toMillis: () => number }).toMillis()
+    : typeof value === 'number'
+    ? value
+    : Date.now()
+
+const toFriendship = (
+  pairId: string,
+  data: DocumentData,
+  me: string
+): Friendship => {
+  const users = (data.users as string[]) ?? pairId.split('_')
+  return {
+    pairId,
+    other: users.find(u => u !== me) ?? '',
+    status: data.status,
+    requester: data.requester,
+    recipient: data.recipient,
+    date: toMillis(
+      data.status === 'accepted' && data.acceptedAt
+        ? data.acceptedAt
+        : data.createdAt
+    ),
+  }
+}
+
+const byDateDesc = (a: Friendship, b: Friendship) => b.date - a.date
+
+// ---------- the listener store ----------
+
+let state: FriendshipsState = emptyState(null)
+const subscribers = new Set<() => void>()
+let stopSnapshot: (() => void) | null = null
+let stopAuth: (() => void) | null = null
+let profileCache = new Map<string, Promise<UserProfileDataType | null>>()
+
+const setState = (next: FriendshipsState) => {
+  state = next
+  subscribers.forEach(fn => fn())
+}
+
+// Points the store at a user. A new uid, or null on sign-out, drops the old
+// listener and every cached pair and profile first, so one user's friends
+// never show for another.
+export const setFriendshipsUser = (uid: string | null) => {
+  if (state.uid === uid && (uid === null || stopSnapshot)) return
+  stopSnapshot?.()
+  stopSnapshot = null
+  profileCache = new Map()
+  setState(emptyState(uid))
+  if (!uid) return
+
+  const q = query(
+    collection(db, 'friendships'),
+    where('users', 'array-contains', uid)
+  )
+  stopSnapshot = onSnapshot(
+    q,
+    snapshot => {
+      // A late snapshot from a listener we already dropped.
+      if (state.uid !== uid) return
+      const pairs = snapshot.docs.map(d =>
+        toFriendship(d.id, d.data({ serverTimestamps: 'estimate' }), uid)
+      )
+      setState({
+        uid,
+        ready: true,
+        error: null,
+        friends: pairs.filter(p => p.status === 'accepted').sort(byDateDesc),
+        incoming: pairs
+          .filter(p => p.status === 'pending' && p.recipient === uid)
+          .sort(byDateDesc),
+        outgoing: pairs
+          .filter(p => p.status === 'pending' && p.requester === uid)
+          .sort(byDateDesc),
+      })
+    },
+    error => {
+      if (state.uid !== uid) return
+      console.log(error)
+      setState({ ...state, ready: true, error: friendErrorMessage(error) })
     }
+  )
+}
+
+const ensureStarted = () => {
+  if (stopAuth) return
+  stopAuth = onAuthStateChanged(auth, user =>
+    setFriendshipsUser(user?.uid ?? null)
+  )
+}
+
+// For tests: drop the listeners and forget everything.
+export const resetFriendshipsStore = () => {
+  stopAuth?.()
+  stopAuth = null
+  stopSnapshot?.()
+  stopSnapshot = null
+  profileCache = new Map()
+  state = emptyState(null)
+}
+
+export const subscribeFriendships = (fn: () => void) => {
+  ensureStarted()
+  subscribers.add(fn)
+  return () => {
+    subscribers.delete(fn)
+  }
+}
+export const getFriendshipsState = () => state
+
+export const useFriendships = () =>
+  useSyncExternalStore(subscribeFriendships, getFriendshipsState)
+
+// Resolves with the store once the signed-in user's first snapshot is in.
+const whenReady = (): Promise<FriendshipsState> => {
+  ensureStarted()
+  const uid = auth?.currentUser?.uid ?? null
+  const isReady = () => state.ready && state.uid === uid
+  if (isReady()) return Promise.resolve(state)
+  return new Promise(resolve => {
+    const stop = subscribeFriendships(() => {
+      if (isReady()) {
+        stop()
+        resolve(state)
+      }
+    })
+    // The auth callback may not have run yet for this user.
+    setFriendshipsUser(uid)
+    if (isReady()) {
+      stop()
+      resolve(state)
+    }
+  })
+}
+
+// ---------- profiles ----------
+
+// Names and photos for the lists, one read per uid per session.
+export const getProfile = (uid: string) => {
+  let cached = profileCache.get(uid)
+  if (!cached) {
+    const cache = profileCache
+    cached = getDoc(doc(db, 'userProfileData', uid))
+      .then(snap =>
+        snap.exists() ? (snap.data() as UserProfileDataType) : null
+      )
+      .catch(error => {
+        cache.delete(uid)
+        throw error
+      })
+    cache.set(uid, cached)
+  }
+  return cached
+}
+
+export const combineWithProfiles = async (
+  pairs: Friendship[]
+): Promise<CombinedFriendsData[]> => {
+  const profiles = await Promise.all(pairs.map(p => getProfile(p.other)))
+  const combined: CombinedFriendsData[] = []
+  pairs.forEach((pair, i) => {
+    const profile = profiles[i]
+    if (!profile) return
+    combined.push({
+      ...profile,
+      friendUID: pair.other,
+      friendUsername: profile.username,
+      date: pair.date,
+    })
+  })
+  return combined
+}
+
+type ListKind = 'friends' | 'incoming' | 'outgoing'
+
+// One friends list with names and photos, live from the listener.
+export const useFriendList = (kind: ListKind) => {
+  const store = useFriendships()
+  const pairs = store[kind]
+  const [list, setList] = useState<CombinedFriendsData[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!store.ready) return
+    let live = true
+    combineWithProfiles(pairs)
+      .then(res => {
+        if (live) {
+          setList(res)
+          setError(null)
+        }
+      })
+      .catch(err => {
+        console.log(err)
+        if (live) setError(friendErrorMessage(err))
+      })
+    return () => {
+      live = false
+    }
+  }, [pairs, store.ready])
+
+  return {
+    list,
+    loading: !store.ready || (list === null && !error),
+    error: store.error ?? error,
+  }
+}
+
+// ---------- writes ----------
+
+const newWriteId = () => crypto.randomUUID()
+
+const requireUid = () => {
+  const uid = auth?.currentUser?.uid
+  if (!uid) throw new Error(NOT_SIGNED_IN)
+  return uid
+}
+
+const uidOf = async (username: string) => {
+  const uid = await getUIDFromUsername(username)
+  if (!uid) throw new Error(USER_NOT_FOUND)
+  return uid as string
+}
+
+const write = async (fn: () => Promise<void>) => {
+  try {
+    await fn()
+  } catch (error) {
+    console.log(error)
+    throw new Error(friendErrorMessage(error), { cause: error })
+  }
+}
+
+// The actions below throw on failure, so the buttons that call them can undo
+// their optimistic state. The friendship trigger sends any emails.
+export const sendFriendRequestTo = async (friendUID: string) => {
+  const uid = requireUid()
+  if (friendUID === uid) throw new Error(USER_NOT_FOUND)
+  const pairId = pairOf(uid, friendUID)
+  await write(() =>
+    setDoc(doc(db, 'friendships', pairId), {
+      users: pairId.split('_'),
+      requester: uid,
+      recipient: friendUID,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      writeId: newWriteId(),
+    })
+  )
+}
+export const addFriend = async (friendUsername: string) => {
+  requireUid()
+  await sendFriendRequestTo(await uidOf(friendUsername))
+}
+
+export const acceptFriendRequestFrom = async (friendUID: string) => {
+  const uid = requireUid()
+  await write(() =>
+    updateDoc(doc(db, 'friendships', pairOf(uid, friendUID)), {
+      status: 'accepted',
+      acceptedAt: serverTimestamp(),
+      writeId: newWriteId(),
+    })
+  )
+}
+export const acceptFriendRequest = async (friendUsername: string) => {
+  requireUid()
+  await acceptFriendRequestFrom(await uidOf(friendUsername))
+}
+
+// Cancel, decline, and remove are all one delete. The rules refuse a delete
+// of a pair that's already gone, so that refusal counts as done when the
+// listener no longer shows the pair (a double click, or another tab).
+export const deleteFriendship = async (friendUID: string) => {
+  const uid = requireUid()
+  const pairId = pairOf(uid, friendUID)
+  try {
+    await deleteDoc(doc(db, 'friendships', pairId))
+  } catch (error) {
+    const shown = [...state.friends, ...state.incoming, ...state.outgoing]
+    if (
+      errorCode(error) === 'permission-denied' &&
+      state.uid === uid &&
+      !shown.some(p => p.pairId === pairId)
+    ) {
+      return
+    }
+    console.log(error)
+    throw new Error(friendErrorMessage(error), { cause: error })
+  }
+}
+export const removeFriend = (friendUID: string) => deleteFriendship(friendUID)
+export const removeOutgoingRequest = (friendUID: string) =>
+  deleteFriendship(friendUID)
+export const removeIncomingRequest = async (friendUsername: string) => {
+  requireUid()
+  await deleteFriendship(await uidOf(friendUsername))
+}
+export const cancelFriendRequest = async (friendUsername: string) => {
+  requireUid()
+  await deleteFriendship(await uidOf(friendUsername))
+}
+
+// ---------- reads ----------
+
+export const statusWith = (
+  store: FriendshipsState,
+  otherUID: string
+): FriendsStatusType => {
+  if (store.friends.some(p => p.other === otherUID)) return 'friends'
+  if (store.incoming.some(p => p.other === otherUID)) return 'incoming'
+  if (store.outgoing.some(p => p.other === otherUID)) return 'outgoing'
+  return 'not_friends'
+}
+
+export const getFriendshipStatus = async (
+  friendUsername: string
+): Promise<FriendsStatusType | undefined> => {
+  if (!auth?.currentUser?.uid) return undefined
+  const friendUID = await getUIDFromUsername(friendUsername)
+  if (!friendUID) return undefined
+  return statusWith(await whenReady(), friendUID)
+}
+
+// Own count comes from the listener. Another user's count is the
+// trigger-kept `numFriends` on their profile.
+export const getNumberOfFriends = async (username: string | null = null) => {
+  try {
+    const me = auth?.currentUser?.uid
+    const uid = username ? await getUIDFromUsername(username) : me
+    if (!uid) return undefined
+    if (uid === me) return (await whenReady()).friends.length
+    const profile = await getProfile(uid)
+    return (profile as { numFriends?: number } | null)?.numFriends ?? 0
+  } catch (error) {
+    console.log(error)
     return undefined
   }
 }
-// The friend actions below throw on failure, so the buttons that call them
-// can undo their optimistic state. The functions send any emails themselves.
-export const addFriend = async (friendUsername: string) => {
-  const uid = auth?.currentUser?.uid
-  const currUsername = await getUsername()
-  const friendUID = await getUIDFromUsername(friendUsername)
-  if (!uid || !currUsername) throw new Error(NOT_SIGNED_IN)
-  if (!friendUID) throw new Error(USER_NOT_FOUND)
-  await callFunction('addFriend', {
-    currUID: uid,
-    friendUID,
-    currUsername,
-    friendUsername,
-  })
-}
-export const removeFriend = async (friendUID: string) => {
-  const uid = auth?.currentUser?.uid
-  if (!uid) throw new Error(NOT_SIGNED_IN)
-  await callFunction('removeFriend', { currUID: uid, friendUID })
-}
-export const acceptFriendRequest = async (friendUsername: string) => {
-  const currUID = auth?.currentUser?.uid
-  const currUsername = await getUsername()
-  const friendUID = await getUIDFromUsername(friendUsername)
-  if (!currUID || !currUsername) throw new Error(NOT_SIGNED_IN)
-  if (!friendUID) throw new Error(USER_NOT_FOUND)
-  await callFunction('acceptFriendRequest', {
-    currUID,
-    currUsername,
-    friendUID,
-    friendUsername,
-  })
-}
-export const removeIncomingRequest = async (friendUsername: string) => {
-  const uid = auth?.currentUser?.uid
-  const friendUID = await getUIDFromUsername(friendUsername)
-  if (!uid) throw new Error(NOT_SIGNED_IN)
-  if (!friendUID) throw new Error(USER_NOT_FOUND)
-  await callFunction('removeIncomingRequest', { currUID: uid, friendUID })
-}
 
-const getListFromFriendsCollection = async (
-  uid: string,
-  collectionName: string,
-  limitNum: number,
-  lastDoc: QueryDocumentSnapshot<DocumentData, DocumentData> | null = null,
-  { countFriends = false } = {}
-): Promise<
-  | {
-      friends: FriendsData[]
-      numFriends: number | null
-      newLastDoc: QueryDocumentSnapshot<DocumentData, DocumentData> | null
-    }
-  | undefined
-> => {
-  try {
-    const userProfileRef = doc(db, 'userProfileData', uid)
-    const userFriendsRef = collection(userProfileRef, `${collectionName}`)
-
-    let q = query(userFriendsRef, orderBy('date', 'desc'), limit(limitNum))
-    if (lastDoc) {
-      q = query(q, startAfter(lastDoc))
-    }
-    const userFriendsSnapshot = await getDocs(q)
-    // The count needs the server, while the page can come from the offline
-    // cache. If only the count fails, keep the page and leave the total null.
-    let numFriends: number | null = 0
-    if (countFriends) {
-      numFriends = await countFriendsOf(uid).catch(error => {
-        console.log(error)
-        return null
-      })
-    }
-    const friends: FriendsData[] = []
-    const newLastDoc =
-      userFriendsSnapshot.docs[userFriendsSnapshot.docs.length - 1]
-    userFriendsSnapshot.forEach(doc => {
-      friends.push(doc.data() as FriendsData)
-    })
-
-    return {
-      friends,
-      numFriends,
-      newLastDoc,
-    }
-  } catch (error) {
-    reportError(error)
-  }
-}
-const getAndCombineFriendsData = async (
-  friends: FriendsData[]
-): Promise<CombinedFriendsData[]> => {
-  const cloudGetUsersFriendData = httpsCallable(
-    firebaseFunctions,
-    'getUsersFriendData'
-  )
-  const combinedUsers: any = await cloudGetUsersFriendData({
-    usersFriendList: friends,
-  })
-  const combinedUsersData = combinedUsers.data as CombinedFriendsData[]
-
-  return combinedUsersData
-}
-
-export const getFriends = async <B extends boolean | undefined>(
-  lastDoc: QueryDocumentSnapshot<DocumentData, DocumentData> | null = null,
-  options?: {
-    returnUserData?: B
-  }
-): Promise<
-  B extends true
-    ? {
-        friendsData: CombinedFriendsData[]
-        numFriends: number | null
-        lastDoc: QueryDocumentSnapshot<DocumentData, DocumentData> | null
-      }
-    : {
-        friendsData: FriendsData[]
-        numFriends: number | null
-        lastDoc: QueryDocumentSnapshot<DocumentData, DocumentData> | null
-      }
-> => {
-  try {
-    const uid = auth?.currentUser?.uid
-    if (uid) {
-      const friendsListRes = await getListFromFriendsCollection(
-        uid,
-        FRIENDS,
-        10,
-        lastDoc,
-        { countFriends: true }
-      )
-      if (!friendsListRes) {
-        throw new Error('Something went wrong')
-      }
-
-      const { friends, numFriends, newLastDoc } = friendsListRes
-
-      if (options?.returnUserData) {
-        const combinedUsersData = await getAndCombineFriendsData(friends)
-        const returnData = {
-          friendsData: combinedUsersData,
-          lastDoc: newLastDoc,
-          numFriends,
-        }
-        return returnData
-      } else {
-        const returnData = {
-          friendsData: friends as any,
-          lastDoc: newLastDoc,
-          numFriends,
-        }
-        return returnData
-      }
-    }
-  } catch (error) {
-    reportError(error)
-  }
-
-  return { friendsData: [], lastDoc: null, numFriends: 0 }
-}
-const countFriendsOf = async (uid: string) => {
-  const userProfileDataRef = doc(db, 'userProfileData', uid)
-  const friendsCollection = collection(userProfileDataRef, `${FRIENDS}`)
-  const totalResultsSnapshot = await getCountFromServer(friendsCollection)
-  return totalResultsSnapshot.data().count
-}
-export const getNumberOfFriends = async (username: string | null = null) => {
-  try {
-    const uid = username
-      ? await getUIDFromUsername(username)
-      : auth?.currentUser?.uid
-    if (uid) {
-      return await countFriendsOf(uid)
-    }
-  } catch (error) {
-    reportError(error)
-  }
-}
-export const getSuggestedFriends = async () => {
-  try {
-    const uid = auth?.currentUser?.uid
-    if (uid) {
-      const cloudGetSuggestedFriends = httpsCallable(
-        firebaseFunctions,
-        'getSuggestedFriends'
-      )
-      const suggestedFriendsRes = await cloudGetSuggestedFriends({ uid })
-      const suggestedFriendsData =
-        suggestedFriendsRes.data as UserProfileDataType[]
-      return suggestedFriendsData
-    }
-  } catch (error) {
-    reportError(error)
-  }
-}
-export const getIncomingFriendRequests = async () => {
-  try {
-    const uid = auth?.currentUser?.uid
-    if (uid) {
-      const friendsListRes = await getListFromFriendsCollection(
-        uid,
-        INCOMING_FRIEND_REQUESTS,
-        20
-      )
-      if (!friendsListRes) throw new Error('Something went wrong')
-      const { friends: incomingFriendRequests } = friendsListRes
-
-      const combinedUsersData = await getAndCombineFriendsData(
-        incomingFriendRequests
-      )
-
-      return combinedUsersData as CombinedFriendsData[]
-    }
-  } catch (error) {
-    reportError(error)
-  }
-}
-export const getOutgoingFriendRequests = async () => {
-  try {
-    const uid = auth?.currentUser?.uid
-    if (uid) {
-      const friendsListRes = await getListFromFriendsCollection(
-        uid,
-        OUTGOING_FRIEND_REQUESTS,
-        20
-      )
-      if (!friendsListRes) throw new Error('Something went wrong')
-      const { friends: outgoingFriendRequests } = friendsListRes
-
-      const combinedUsersData = await getAndCombineFriendsData(
-        outgoingFriendRequests
-      )
-
-      return combinedUsersData as CombinedFriendsData[]
-    }
-  } catch (error) {
-    reportError(error)
-  }
-}
-
-// Profile pages and the suggestions list know the friend by username, but
-// removeOutgoingRequest needs their UID.
-export const cancelFriendRequest = async (friendUsername: string) => {
-  const friendUID = await getUIDFromUsername(friendUsername)
-  return removeOutgoingRequest(friendUID)
-}
-
-export const removeOutgoingRequest = async (friendUID: string) => {
-  const uid = auth?.currentUser?.uid
-  if (!uid) throw new Error(NOT_SIGNED_IN)
-  if (!friendUID) throw new Error(USER_NOT_FOUND)
-  await callFunction('removeOutgoingRequest', { currUID: uid, friendUID })
-}
 export const getNumIncoming = async () => {
+  if (!auth?.currentUser?.uid) return undefined
+  return (await whenReady()).incoming.length
+}
+
+const SUGGESTION_PAGE = 20
+const SUGGESTION_PAGES = 3
+const SUGGESTIONS_WANTED = 10
+
+// Recently active users, minus self and anyone already in a pair with us.
+export const getSuggestedFriends = async (): Promise<
+  UserProfileDataType[] | undefined
+> => {
+  const uid = auth?.currentUser?.uid
+  if (!uid) return undefined
   try {
-    const uid = auth?.currentUser?.uid
-    if (uid) {
-      const userProfileDataRef = doc(db, 'userProfileData', uid)
-      const incomingFriendRequestsCollection = collection(
-        userProfileDataRef,
-        `${INCOMING_FRIEND_REQUESTS}`
+    const store = await whenReady()
+    const skip = new Set([
+      uid,
+      ...[...store.friends, ...store.incoming, ...store.outgoing].map(
+        p => p.other
+      ),
+    ])
+    const found: UserProfileDataType[] = []
+    let last: QueryDocumentSnapshot<DocumentData> | null = null
+    for (let page = 0; page < SUGGESTION_PAGES; page++) {
+      let q = query(
+        collection(db, 'userProfileData'),
+        orderBy('lastActiveAt', 'desc'),
+        limit(SUGGESTION_PAGE)
       )
-      const totalResultsSnapshot = await getCountFromServer(
-        incomingFriendRequestsCollection
-      )
-      const totalResults = totalResultsSnapshot.data().count
-      return totalResults
+      if (last) q = query(q, startAfter(last))
+      const snap = await getDocs(q)
+      snap.docs.forEach(d => {
+        if (!skip.has(d.id)) found.push(d.data() as UserProfileDataType)
+      })
+      if (
+        snap.docs.length < SUGGESTION_PAGE ||
+        found.length >= SUGGESTIONS_WANTED
+      ) {
+        break
+      }
+      last = snap.docs[snap.docs.length - 1]
     }
+    return found.slice(0, SUGGESTIONS_WANTED)
   } catch (error) {
-    reportError(error)
+    console.log(error)
+    return undefined
   }
 }

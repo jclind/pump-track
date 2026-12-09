@@ -1,47 +1,25 @@
-import React, { useEffect, useState } from 'react'
+import React from 'react'
 import './IncomingRequests.scss'
-import { getIncomingFriendRequests } from '../../../services/friends'
+import { useFriendList } from '../../../services/friends'
 import UserCard from '../UserCard/UserCard'
 import NoDataAnimation from '../../NoDataAnimation/NoDataAnimation'
-import { CombinedFriendsData } from '../../../types'
 import { useFriendsContext } from '../../../Pages/Friends/Friends'
 
+// Live from the friendships listener: an accepted or declined request
+// leaves the list as soon as the write is made.
 const IncomingFriendRequests = () => {
-  const [incomingList, setIncomingList] = useState<
-    CombinedFriendsData[] | null
-  >(null)
-  const [loading, setLoading] = useState(true)
-
-  const [isData, setIsData] = useState(true)
-
+  const { list: incomingList, loading, error } = useFriendList('incoming')
   const { setNumIncoming, setNumFriends } = useFriendsContext()
-
-  const handleGetIncomingFriendRequests = async () => {
-    setLoading(true)
-    const res = await getIncomingFriendRequests()
-    if (res && res.length > 0) {
-      setIncomingList(res)
-    } else {
-      setIsData(false)
-    }
-    setLoading(false)
-  }
-  useEffect(() => {
-    handleGetIncomingFriendRequests()
-  }, [])
-
-  const removeFromList = async (uid: string) => {
-    setIncomingList(prev => {
-      if (prev) {
-        return prev.filter(val => val.friendUID !== uid)
-      }
-      return []
-    })
-  }
+  const noop = () => {}
 
   return (
     <div className='incoming-requests-page'>
-      {!isData ? (
+      {error && !incomingList ? (
+        <div className='friends-no-data'>
+          <div className='no-data-title'>Couldn't load requests</div>
+          <p>{error}</p>
+        </div>
+      ) : !loading && incomingList && incomingList.length <= 0 ? (
         <div className='friends-no-data'>
           <NoDataAnimation />
 
@@ -60,14 +38,15 @@ const IncomingFriendRequests = () => {
               <UserCard user={null} type='incoming' loading={true} />
             </>
           )}
-          {incomingList &&
+          {!loading &&
+            incomingList &&
             incomingList.map(user => {
               return (
                 <UserCard
                   key={user.friendUID}
                   user={user}
                   type='incoming'
-                  removeFromList={removeFromList}
+                  removeFromList={noop}
                   setNumIncoming={setNumIncoming}
                   setNumFriends={setNumFriends}
                 />
