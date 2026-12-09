@@ -4,9 +4,12 @@ import UserDetails from '../../Components/UserDetails/UserDetails'
 import { useParams } from 'react-router-dom'
 import { getUserData, getUsername } from '../../services/auth'
 import { FriendsStatusType, UserProfileDataType } from '../../types'
-import toast from 'react-hot-toast'
 import FriendsList from '../../Components/FriendsList/FriendsList'
-import { getFriendshipStatus, getNumberOfFriends } from '../../services/friends'
+import {
+  getNumberOfFriends,
+  useFriendships,
+  useFriendshipStatus,
+} from '../../services/friends'
 import FriendStatusButton from '../../Components/FriendStatusButton/FriendStatusButton'
 import LastWorkout from '../../Components/LastWorkout/LastWorkout'
 import NotFound from '../../Components/NotFound/NotFound'
@@ -27,16 +30,11 @@ const Account = () => {
   }
 
   const getUserDetails = async (username: string) => {
-    const p1 = getUserData(username)
-      .then(res => {
-        setUserData(res)
-        setUserNotFound(!res)
-      })
-      .catch((error: any) => {
-        toast.error(error?.message || String(error), {
-          position: 'bottom-center',
-        })
-      })
+    const p1 = getUserData(username).then(res => {
+      if (res === undefined) return
+      setUserData(res)
+      setUserNotFound(!res)
+    })
     const p2 = getNumberOfFriends(username).then(res => {
       setNumFriends(res || 0)
     })
@@ -51,18 +49,26 @@ const Account = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [username])
 
+  // A page opened with no signal fills in once it's back.
   useEffect(() => {
-    if (currUserIsAuthor === false && username && !userNotFound) {
-      getFriendshipStatus(username).then(res => {
-        if (res) {
-          setFriendshipStatus(res)
-        } else {
-          setFriendshipStatus('not_friends')
-        }
-      })
+    if (!username || userData) return
+    const onOnline = () => {
+      getUserDetails(username)
     }
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currUserIsAuthor, userNotFound])
+  }, [username, userData])
+
+  // Live, so the button follows what the other person does. The button also
+  // sets the status itself on a click, ahead of the write.
+  const liveStatus = useFriendshipStatus(
+    currUserIsAuthor === false && username && !userNotFound ? username : null
+  )
+  useEffect(() => {
+    setFriendshipStatus(liveStatus)
+  }, [liveStatus])
+  const friendships = useFriendships()
 
   if (!username) return null
 
@@ -82,7 +88,11 @@ const Account = () => {
       <UserDetails
         userData={userData}
         loading={userDetailsLoading}
-        numFriends={numFriends}
+        numFriends={
+          currUserIsAuthor && friendships.ready
+            ? friendships.friends.length
+            : numFriends
+        }
         currUserIsAuthor={currUserIsAuthor}
       />
       {currUserIsAuthor && <LastWorkout />}

@@ -451,13 +451,30 @@ export const statusWith = (
   return 'not_friends'
 }
 
-export const getFriendshipStatus = async (
-  friendUsername: string
-): Promise<FriendsStatusType | undefined> => {
-  if (!auth?.currentUser?.uid) return undefined
-  const friendUID = await getUIDFromUsername(friendUsername)
-  if (!friendUID) return undefined
-  return statusWith(await whenReady(), friendUID)
+// The status with one user, live from the listener. Null until it's known, and
+// for a null username (your own page, or no such user).
+export const useFriendshipStatus = (
+  username: string | null
+): FriendsStatusType | null => {
+  const store = useFriendships()
+  const [found, setFound] = useState<{ username: string; uid: string } | null>(
+    null
+  )
+
+  useEffect(() => {
+    if (!username) return
+    let live = true
+    getUIDFromUsername(username).then(uid => {
+      if (live && uid) setFound({ username, uid })
+    })
+    return () => {
+      live = false
+    }
+  }, [username])
+
+  if (!username || found?.username !== username) return null
+  if (!store.uid || !store.ready) return null
+  return statusWith(store, found.uid)
 }
 
 // Own count comes from the listener. Another user's count is the
@@ -488,8 +505,9 @@ const SUGGESTION_PAGES = 3
 const SUGGESTIONS_WANTED = 10
 
 // Recently active users, minus self and anyone already in a pair with us.
+export type SuggestedFriendData = UserProfileDataType & { uid: string }
 export const getSuggestedFriends = async (): Promise<
-  UserProfileDataType[] | undefined
+  SuggestedFriendData[] | undefined
 > => {
   const uid = auth?.currentUser?.uid
   if (!uid) return undefined
@@ -501,7 +519,7 @@ export const getSuggestedFriends = async (): Promise<
         p => p.other
       ),
     ])
-    const found: UserProfileDataType[] = []
+    const found: SuggestedFriendData[] = []
     let last: QueryDocumentSnapshot<DocumentData> | null = null
     for (let page = 0; page < SUGGESTION_PAGES; page++) {
       let q = query(
@@ -512,7 +530,9 @@ export const getSuggestedFriends = async (): Promise<
       if (last) q = query(q, startAfter(last))
       const snap = await getDocs(q)
       snap.docs.forEach(d => {
-        if (!skip.has(d.id)) found.push(d.data() as UserProfileDataType)
+        if (!skip.has(d.id)) {
+          found.push({ ...(d.data() as UserProfileDataType), uid: d.id })
+        }
       })
       if (
         snap.docs.length < SUGGESTION_PAGE ||

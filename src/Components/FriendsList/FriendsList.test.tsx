@@ -1,20 +1,47 @@
 import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import FriendsList from './FriendsList'
 import {
+  acceptFriendRequest,
   addFriend,
   cancelFriendRequest,
   getSuggestedFriends,
 } from '../../services/friends'
+import { FriendsStatusType } from '../../types'
 
-vi.mock('../../services/friends', () => ({
+// A status the test can change under a mounted list, like the listener does.
+const h = vi.hoisted(() => ({
+  status: 'not_friends' as string,
+  subs: new Set<() => void>(),
+}))
+const setStatus = (status: FriendsStatusType) =>
+  act(() => {
+    h.status = status
+    h.subs.forEach(fn => fn())
+  })
+
+vi.mock('../../services/friends', async () => ({
+  acceptFriendRequest: vi.fn(async () => {}),
+  useFriendships: await import('react').then(
+    ({ useSyncExternalStore }) =>
+      () =>
+        useSyncExternalStore(
+          fn => {
+            h.subs.add(fn)
+            return () => h.subs.delete(fn)
+          },
+          () => h.status
+        )
+  ),
+  statusWith: () => h.status,
   addFriend: vi.fn(async () => {}),
   cancelFriendRequest: vi.fn(async () => {}),
   getSuggestedFriends: vi.fn(async () => [
     {
+      uid: 'uid-sam',
       username: 'sam',
       displayName: 'Sam Smith',
       photoUrl: '',
@@ -28,6 +55,7 @@ vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  h.status = 'not_friends'
 })
 
 const renderList = () =>
@@ -62,5 +90,22 @@ describe('suggested friends', () => {
 
     await waitFor(() => expect(screen.getByText('Requested')).toBeTruthy())
     expect(getSuggestedFriends).toHaveBeenCalledTimes(1)
+  })
+
+  it('follows the listener when the other person accepts or declines', async () => {
+    setStatus('outgoing')
+    renderList()
+    await screen.findByText('Requested')
+
+    setStatus('friends')
+    fireEvent.click(screen.getByText('Friends'))
+    expect(addFriend).not.toHaveBeenCalled()
+
+    setStatus('not_friends')
+    expect(screen.getByText('Add')).toBeTruthy()
+
+    setStatus('incoming')
+    fireEvent.click(screen.getByText('Accept'))
+    expect(acceptFriendRequest).toHaveBeenCalledWith('sam')
   })
 })

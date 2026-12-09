@@ -1,10 +1,22 @@
 import React from 'react'
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import Account from './Account'
-import { getFriendshipStatus } from '../../services/friends'
+import { getUserData } from '../../services/auth'
+import { FriendsStatusType } from '../../types'
 import toast from 'react-hot-toast'
+
+// A status the test can change under a mounted page, like the listener does.
+const h = vi.hoisted(() => ({
+  status: 'not_friends' as string,
+  subs: new Set<() => void>(),
+}))
+const setStatus = (status: FriendsStatusType) =>
+  act(() => {
+    h.status = status
+    h.subs.forEach(fn => fn())
+  })
 
 // LastWorkout imports the tracker service, which reaches Firebase
 vi.mock('../../services/firestore', () => ({
@@ -16,10 +28,23 @@ vi.mock('../../services/auth', () => ({
   getUserData: vi.fn(async () => null),
   getUsername: vi.fn(async () => 'sam'),
 }))
-vi.mock('../../services/friends', () => ({
-  getFriendshipStatus: vi.fn(async () => 'not_friends'),
-  getNumberOfFriends: vi.fn(async () => 0),
-}))
+vi.mock('../../services/friends', async () => {
+  const { useSyncExternalStore } = await import('react')
+  return {
+    getNumberOfFriends: vi.fn(async () => 0),
+    useFriendships: () => ({ ready: true, friends: [] }),
+    useFriendshipStatus: (name: string | null) => {
+      const status = useSyncExternalStore(
+        fn => {
+          h.subs.add(fn)
+          return () => h.subs.delete(fn)
+        },
+        () => h.status
+      )
+      return name ? status : null
+    },
+  }
+})
 vi.mock('../../Components/NoDataAnimation/NoDataAnimation', () => ({
   default: () => null,
 }))
@@ -41,7 +66,60 @@ describe('Account', () => {
       '/'
     )
     expect(screen.queryByText(/add friend/i)).toBeNull()
-    expect(getFriendshipStatus).not.toHaveBeenCalled()
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('the button follows the other person without a refresh', async () => {
+    vi.mocked(getUserData).mockResolvedValue({
+      username: 'kim',
+      displayName: 'Kim',
+      photoUrl: '',
+      createdAt: 0,
+      totalWorkouts: 0,
+      totalExercises: 0,
+    })
+    setStatus('outgoing')
+    render(
+      <MemoryRouter initialEntries={['/user/kim']}>
+        <Routes>
+          <Route path='/user/:username' element={<Account />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    expect(await screen.findByText('requested')).toBeTruthy()
+
+    // Kim declines, then sends one back, then it's accepted elsewhere.
+    setStatus('not_friends')
+    expect(screen.getByText('add friend')).toBeTruthy()
+    setStatus('incoming')
+    expect(screen.getByText('accept request')).toBeTruthy()
+    setStatus('friends')
+    expect(screen.queryByText('accept request')).toBeNull()
+  })
+
+  it("a read that failed isn't shown as User not found, and retries", async () => {
+    vi.mocked(getUserData).mockReset()
+    vi.mocked(getUserData).mockResolvedValueOnce(undefined)
+    vi.mocked(getUserData).mockResolvedValueOnce({
+      username: 'kim',
+      displayName: 'Kim',
+      photoUrl: '',
+      createdAt: 0,
+      totalWorkouts: 0,
+      totalExercises: 0,
+    })
+    render(
+      <MemoryRouter initialEntries={['/user/kim']}>
+        <Routes>
+          <Route path='/user/:username' element={<Account />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    await waitFor(() => expect(getUserData).toHaveBeenCalledTimes(1))
+    await act(async () => {})
+    expect(screen.queryByText('User not found')).toBeNull()
+
+    window.dispatchEvent(new Event('online'))
+    expect(await screen.findByText('Kim')).toBeTruthy()
   })
 })

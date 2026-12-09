@@ -112,7 +112,6 @@ import {
   addFriend,
   cancelFriendRequest,
   combineWithProfiles,
-  getFriendshipStatus,
   getFriendshipsState,
   getNumberOfFriends,
   getSuggestedFriends,
@@ -123,6 +122,7 @@ import {
   setFriendshipsUser,
   subscribeFriendships,
   useFriendList,
+  useFriendshipStatus,
 } from './friends'
 import { act, renderHook, waitFor } from '@testing-library/react'
 
@@ -398,12 +398,27 @@ describe('listener store', () => {
 })
 
 describe('reads', () => {
-  it('friendship status comes from the listener', async () => {
+  it('friendship status follows the listener without a refresh', async () => {
     setFriendshipsUser('me')
-    push([pair('uid-sam', 'me'), pair('me', 'uid-kim', 'accepted')])
-    expect(await getFriendshipStatus('sam')).toBe('incoming')
-    expect(await getFriendshipStatus('kim')).toBe('friends')
-    expect(await getFriendshipStatus('lee')).toBe('not_friends')
+    const { result, rerender } = renderHook(
+      ({ name }) => useFriendshipStatus(name),
+      { initialProps: { name: 'kim' as string | null } }
+    )
+    expect(result.current).toBeNull()
+    act(() => push([pair('me', 'uid-kim')]))
+    await waitFor(() => expect(result.current).toBe('outgoing'))
+    // Kim accepts on another device.
+    act(() => push([pair('me', 'uid-kim', 'accepted')]))
+    expect(result.current).toBe('friends')
+    act(() => push([pair('uid-kim', 'me')]))
+    expect(result.current).toBe('incoming')
+    act(() => push([]))
+    expect(result.current).toBe('not_friends')
+    // Another profile never shows the last one's status.
+    rerender({ name: 'ghost' })
+    expect(result.current).toBeNull()
+    rerender({ name: null })
+    expect(result.current).toBeNull()
   })
 
   it("another user's friend count is their profile's numFriends", async () => {
