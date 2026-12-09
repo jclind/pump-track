@@ -11,6 +11,7 @@ import {
 } from '../../services/tracker'
 import { formatDateToString } from '../../util/dateUtil'
 import { parseExercise } from '../../util/parseExercise'
+import NotInHistory from '../NotInHistory/NotInHistory'
 import { BsChevronCompactDown } from 'react-icons/bs'
 import ActionsDropdown from '../ActionsDropdown/ActionsDropdown'
 import { BsTrashFill } from 'react-icons/bs'
@@ -53,7 +54,7 @@ const ExerciseItem = ({
     }
   }
 
-  return (
+  const textarea = (
     <TextareaAutosize
       className={`exercise ${isFocused ? 'focused' : 'blurred'}`}
       aria-label='Exercise'
@@ -65,6 +66,13 @@ const ExerciseItem = ({
       ref={textareaRef}
       key={exercise.id}
     />
+  )
+  if (exercise.name) return textarea
+  return (
+    <div className='exercise-item'>
+      {textarea}
+      <NotInHistory hidden={isFocused} />
+    </div>
   )
 }
 
@@ -340,15 +348,16 @@ const WorkoutList = ({
                 </div>
               </div>
               <div className='exercise-list'>
-                {workout.exercises.map(exercise => {
-                  return (
+                {/* The form used to save blank rows, so old workouts hold some. */}
+                {workout.exercises
+                  .filter(exercise => exercise.originalString.trim())
+                  .map(exercise => (
                     <ExerciseItem
                       key={`${exercise.id}:${exercise.originalString}`}
                       exercise={exercise}
                       handleUpdateExercise={handleUpdateExercise}
                     />
-                  )
-                })}
+                  ))}
               </div>
             </div>
           )

@@ -1,5 +1,5 @@
 import React from 'react'
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import Modal from 'react-modal'
 import Footer from './Footer'
@@ -65,5 +65,25 @@ describe('Footer import', () => {
     await waitFor(() => expect(mocks.toastSuccess).toHaveBeenCalled())
     const sent = mocks.importWorkouts.mock.calls[0][0]
     expect(sent.map((w: { name: string }) => w.name)).toEqual(['push', 'pull'])
+  })
+})
+
+describe('Footer build info', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  })
+
+  it('shows version and short commit', async () => {
+    // Footer reads the build globals when its module loads, so stub them
+    // and load a fresh copy. The test then checks the footer, not the build.
+    vi.stubGlobal('__BUILD_COMMIT__', 'abc1234')
+    vi.stubGlobal('__BUILD_BRANCH__', 'main')
+    vi.resetModules()
+    const { default: FreshFooter } = await import('./Footer')
+    render(<FreshFooter setWorkoutList={() => {}} />)
+    const line = document.querySelector('.version')?.textContent ?? ''
+    expect(line).toMatch(/^version \d+\.\d+\.\d+/)
+    expect(line).toContain('build abc1234 on main')
   })
 })

@@ -157,3 +157,28 @@ describe('WorkoutList paging', () => {
     expect(mocks.getWorkouts.mock.calls[1][2]).toBe('push')
   })
 })
+
+describe('WorkoutList not in history', () => {
+  it('marks a saved exercise with no name, and only that one', async () => {
+    mocks.getWorkouts.mockResolvedValue({
+      data: [
+        {
+          ...pushDay(),
+          exercises: [
+            parseExercise('bench 135 5', 'e1'),
+            parseExercise('100 5', 'e2'),
+            // A blank row left in the form when the workout was saved.
+            parseExercise('', 'e3'),
+          ],
+        },
+      ],
+      lastDoc: null,
+      totalResults: 1,
+    })
+    render(<Harness />)
+    await screen.findByText('Past Workouts')
+    field('100 5')
+    expect(screen.getAllByText('not in history')).toHaveLength(1)
+    expect(screen.getAllByLabelText('Exercise')).toHaveLength(2)
+  })
+})

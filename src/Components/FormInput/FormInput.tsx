@@ -73,10 +73,9 @@ const FormInput = ({
   const id = inputID ?? generatedID
 
   return (
-    <div className='input-container'>
+    <div className={`input-container ${LabelInfo ? 'with-info' : ''}`}>
       <label htmlFor={id} className={faded ? 'fade' : ''}>
         {label}
-        {LabelInfo && LabelInfo}
       </label>
       <div className='input'>
         <input
@@ -95,6 +94,9 @@ const FormInput = ({
           <button
             className='btn-no-styles clear-btn'
             onMouseDown={handleClearInput}
+            // It goes away when the input loses focus, so tabbing to it
+            // would land nowhere.
+            tabIndex={-1}
             aria-label='Clear input'
           >
             <AiFillCloseCircle className='icon' />
@@ -112,6 +114,9 @@ const FormInput = ({
           </div>
         )}
       </div>
+      {/* After the input, so Tab reaches the input first. The stylesheet
+          puts it beside the label. */}
+      {LabelInfo}
     </div>
   )
 }
