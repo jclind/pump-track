@@ -179,5 +179,6 @@ describe('WorkoutList not in history', () => {
     await screen.findByText('Past Workouts')
     field('100 5')
     expect(screen.getAllByText('not in history')).toHaveLength(1)
+    expect(screen.getAllByLabelText('Exercise')).toHaveLength(2)
   })
 })

@@ -159,29 +159,31 @@ const ExerciseInputs = ({
           remove
         </button>
       )}
-      {suggestedName &&
-      exerciseName &&
-      suggestedName === exerciseName.toLowerCase() ? (
-        <div className='prev-exercise-data'>
-          <span>Prev weights / sets: </span>
-          {prevExerciseData}
-          <button
-            className='btn-no-styles view-all-btn'
-            onClick={() => setShowViewAllModal(true)}
-          >
-            (view all)
-          </button>
-          {showViewAllModal && (
-            <ViewAllExercisesModal
-              exerciseName={exerciseName.toLowerCase()}
-              isOpen={showViewAllModal}
-              setIsOpen={setShowViewAllModal}
-            />
-          )}
-        </div>
-      ) : isNameless ? (
-        <NotInHistory />
-      ) : null}
+      <div className='exercise-hint'>
+        {suggestedName &&
+        exerciseName &&
+        suggestedName === exerciseName.toLowerCase() ? (
+          <div className='prev-exercise-data'>
+            <span>Prev weights / sets:</span>
+            <div className='prev-sets'>{prevExerciseData}</div>
+            <button
+              className='btn-no-styles view-all-btn'
+              onClick={() => setShowViewAllModal(true)}
+            >
+              (view all)
+            </button>
+            {showViewAllModal && (
+              <ViewAllExercisesModal
+                exerciseName={exerciseName.toLowerCase()}
+                isOpen={showViewAllModal}
+                setIsOpen={setShowViewAllModal}
+              />
+            )}
+          </div>
+        ) : isNameless ? (
+          <NotInHistory />
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -291,9 +293,12 @@ const ExerciseList = ({
     }
   }
 
+  // Enter adds a row below, so the last one is often left blank.
+  const filledExercises = exercises.filter(ex => ex.text.trim())
+
   const handleAddWorkout = () => {
     setAddWorkoutLoading(true)
-    addWorkout(workoutTitle, exercises)
+    addWorkout(workoutTitle, filledExercises)
       .then(async workoutData => {
         // addWorkout has already shown its own error when this is undefined.
         if (!workoutData) return
@@ -337,7 +342,7 @@ const ExerciseList = ({
               Add Exercise
             </button>
           </div>
-          {workoutTitle && exercises[0].text ? (
+          {workoutTitle && filledExercises.length > 0 ? (
             <button
               className='submit-btn'
               onClick={handleAddWorkout}
