@@ -132,6 +132,9 @@ const WorkoutList = ({
   setWorkoutList,
   setLoading,
 }: WorkoutListProps) => {
+  // Workout ids with a delete in flight. A second click before the first
+  // settles would decrement the titles twice.
+  const deletingIds = useRef(new Set<string>())
   const [lastDoc, setLastDoc] = useState<QueryDocumentSnapshot<
     DocumentData,
     DocumentData
@@ -303,7 +306,11 @@ const WorkoutList = ({
           const date = workout.date
 
           const handleDeleteWorkout = () => {
-            const deletePromise = deleteWorkout(workout.id)
+            if (deletingIds.current.has(workout.id)) return
+            deletingIds.current.add(workout.id)
+            const deletePromise = deleteWorkout(workout.id).finally(() => {
+              deletingIds.current.delete(workout.id)
+            })
             // toast.promise shows the failure.
             deletePromise.then(
               () => {
