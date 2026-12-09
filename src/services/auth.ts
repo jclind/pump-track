@@ -6,20 +6,24 @@ import {
   signOut,
 } from 'firebase/auth'
 import { TestAccount } from './testAccounts'
-import { auth, db, emulatorsOn, firebaseFunctions } from './firestore'
+import { auth, db, emulatorsOn } from './firestore'
 import {
   collection,
   doc,
   getDoc,
   getDocs,
   query,
-  setDoc,
+  serverTimestamp,
+  updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore'
 import { UserProfileDataType } from '../types'
-import { PUMP_TRACK_LS_USERNAME } from './PUMP_TRACK_LS'
+import {
+  PUMP_TRACK_LS_ACTIVITY,
+  PUMP_TRACK_LS_USERNAME,
+} from './PUMP_TRACK_LS'
 import toast from 'react-hot-toast'
-import { httpsCallable } from 'firebase/functions'
 import { errorMessage, signInErrorMessage } from '../util/errorMessage'
 
 const reportError = (error: unknown) => {
@@ -35,9 +39,9 @@ const reportSignInError = (error: unknown) => {
   toast.error(message, { position: 'bottom-center' })
 }
 
-// Settles when the sign-up in progress has written the username. Signing in
-// fires the auth listener straight away, and setUsername can take seconds on
-// a cold start, so a username lookup waits for this instead of finding none.
+// Settles when the sign-up in progress has written the profile. Signing in
+// fires the auth listener straight away, so a username lookup waits for this
+// instead of finding no profile.
 let signupFinished: Promise<void> = Promise.resolve()
 
 // Signs in through Google, or as a test account when the emulators are on.
@@ -58,22 +62,16 @@ const randomSuffix = () =>
     .toString()
     .padStart(7, '0')
 
-// Claims a username for the signed-in user, trying a new suffix whenever the
-// name is taken.
-const claimUsername = async (name: string, createdAt: string) => {
-  for (let attempt = 0; attempt < USERNAME_ATTEMPTS; attempt++) {
-    const suffix = attempt === 0 ? createdAt.slice(-7) : randomSuffix()
-    const username = generateUsername(name, suffix)
-    if (await addUsername(username)) return username
-  }
-  throw new Error(
-    "Couldn't pick a username for your account. Try signing in again."
-  )
-}
+const isPermissionDenied = (error: unknown) =>
+  (error as { code?: string })?.code === 'permission-denied'
 
-// Creates whatever a sign-up left out. An earlier sign-up can stop between
-// claiming the username and writing the profile, so this checks what exists
-// instead of trusting that a returning user is complete.
+const pickedNoUsername = () =>
+  new Error("Couldn't pick a username for your account. Try signing in again.")
+
+// Creates whatever a sign-up left out. An earlier sign-up can stop after the
+// usernames doc and before the profile (the old two-step sign-up did), so the
+// repair query runs first. The usernames rule allows create only, so a uid
+// that already owns a name gets a batch with the profile alone.
 const completeSignup = async (user: User) => {
   const { displayName, email, photoURL: photoUrl, uid } = user
   const userProfileDocRef = doc(db, 'userProfileData', uid)
@@ -84,20 +82,44 @@ const completeSignup = async (user: User) => {
     ? new Date(user.metadata.creationTime).getTime()
     : new Date().getTime()
   const name = displayName || email?.split('@')[0] || ''
-  const username =
-    (await findUsernameForUid(uid)) ||
-    (await claimUsername(name, createdAt.toString()))
-
-  const userProfileData: UserProfileDataType = {
+  const profileFor = (username: string) => ({
     createdAt,
     displayName: displayName || '',
     photoUrl: photoUrl || '',
     username,
     totalWorkouts: 0,
     totalExercises: 0,
+    // Old tabs read lastActive until the cleanup PR removes it.
     lastActive: createdAt,
+    lastActiveAt: serverTimestamp(),
+  })
+
+  const owned = await findUsernameForUid(uid)
+  if (owned) {
+    const batch = writeBatch(db)
+    batch.set(userProfileDocRef, profileFor(owned))
+    await batch.commit()
+    return
   }
-  await setDoc(userProfileDocRef, userProfileData)
+
+  for (let attempt = 0; attempt < USERNAME_ATTEMPTS; attempt++) {
+    const suffix =
+      attempt === 0 ? createdAt.toString().slice(-7) : randomSuffix()
+    const username = generateUsername(name, suffix)
+    const usernameRef = doc(db, 'usernames', username)
+    if ((await getDoc(usernameRef)).exists()) continue
+    const batch = writeBatch(db)
+    batch.set(usernameRef, { uid })
+    batch.set(userProfileDocRef, profileFor(username))
+    try {
+      await batch.commit()
+      return
+    } catch (error) {
+      // Someone else claimed the name between the read and the commit.
+      if (!isPermissionDenied(error)) throw error
+    }
+  }
+  throw pickedNoUsername()
 }
 
 // onCredential runs once Google has handed back a user, before the profile
@@ -135,21 +157,6 @@ export const logout = async () => {
   }
 }
 
-// Usernames are written only by the setUsername function, which takes the
-// uid from the caller's sign-in. Resolves false when someone else has the
-// name, and throws on any other failure.
-export const addUsername = async (username: string) => {
-  try {
-    await httpsCallable(firebaseFunctions, 'setUsername')({ username })
-    return true
-  } catch (error) {
-    if ((error as { code?: string })?.code === 'functions/already-exists') {
-      return false
-    }
-    throw error
-  }
-}
-
 // Returns null when no user has this username.
 export const getUserData = async (
   username: string
@@ -162,8 +169,8 @@ export const getUserData = async (
 }
 
 // Usernames end up in URLs (/user/:username) and Firestore doc ids, so keep
-// only lowercase letters, digits and underscores. setUsername refuses names
-// over 100 characters, so cap the name part.
+// only lowercase letters, digits and underscores. The rules refuse names over
+// 100 characters, so cap the name part.
 export const generateUsername = (name: string, suffix: string) => {
   const base = name
     .normalize('NFD')
@@ -203,7 +210,10 @@ export const getUsername = async (): Promise<string | undefined> => {
       if (cachedUsername) {
         return cachedUsername
       }
-      const username = await findUsernameForUid(uid)
+      const profile = await getDoc(doc(db, 'userProfileData', uid))
+      const username: string = profile.exists()
+        ? profile.data()?.username ?? ''
+        : ''
       if (username) {
         localStorage.setItem(
           PUMP_TRACK_LS_USERNAME,
@@ -227,14 +237,25 @@ export const getUIDFromUsername = async (username: string) => {
   }
 }
 
+// Stamps lastActiveAt at most once an hour per device. A profile from before
+// this field gets it on the first stamp. A lost stamp harms nothing, so a
+// failure shows no message.
+const ACTIVITY_INTERVAL_MS = 60 * 60 * 1000
+
 export const updateUserActivity = async () => {
+  const uid = auth?.currentUser?.uid
+  if (!uid) return
+  const key = `${PUMP_TRACK_LS_ACTIVITY}:${uid}`
+  const last = Number(localStorage.getItem(key))
+  const now = Date.now()
+  if (last && now - last < ACTIVITY_INTERVAL_MS && last <= now) return
+  localStorage.setItem(key, String(now))
   try {
-    const uid = auth?.currentUser?.uid
-    if (uid) {
-      const updateActivity = httpsCallable(firebaseFunctions, 'updateActivity')
-      updateActivity({ uid })
-    }
+    await updateDoc(doc(db, 'userProfileData', uid), {
+      lastActiveAt: serverTimestamp(),
+    })
   } catch (error) {
-    reportError(error)
+    localStorage.removeItem(key)
+    console.log(error)
   }
 }
