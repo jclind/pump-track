@@ -1,5 +1,8 @@
-// Pins what today's firestore.rules allow and refuse, so a rules change
-// shows up as a failing test. Run with `npm run test:rules`.
+// Pins what the 1.9.x client relies on in firestore.rules, so a rules change
+// that breaks an old tab shows up as a failing test. Two cases changed with
+// the target rules (backend overhaul plan, PR row 5): owners may now update
+// three profile fields, and usernames need sign-in to read. Run with
+// `npm run test:rules`.
 import { test, before, beforeEach, after } from 'node:test'
 import { assertSucceeds, assertFails } from '@firebase/rules-unit-testing'
 import { doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, collection } from 'firebase/firestore'
@@ -70,8 +73,7 @@ test('profile: signed-out create refused', async () => {
   await admin(f => setDoc(doc(f, 'usernames', 'carolname'), { uid: C }))
   await assertFails(setDoc(doc(anon(), 'userProfileData', C), profileData('carolname')))
 })
-test('profile: owner update and delete refused', async () => {
-  await assertFails(updateDoc(doc(db(A), 'userProfileData', A), { displayName: 'new' }))
+test('profile: owner delete refused', async () => {
   await assertFails(deleteDoc(doc(db(A), 'userProfileData', A)))
 })
 
@@ -103,9 +105,9 @@ test('friends: client write refused, owner included', async () => {
 })
 
 // ---------- usernames ----------
-test('usernames: readable signed out', async () => {
-  await assertSucceeds(getDoc(doc(anon(), 'usernames', 'alicename')))
+test('usernames: readable signed in, refused signed out', async () => {
   await assertSucceeds(getDoc(doc(db(C), 'usernames', 'alicename')))
+  await assertFails(getDoc(doc(anon(), 'usernames', 'alicename')))
 })
 test('usernames: client write refused', async () => {
   await assertFails(setDoc(doc(db(C), 'usernames', 'carolname'), { uid: C }))

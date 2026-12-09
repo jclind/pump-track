@@ -1,0 +1,105 @@
+rules_version = '2';
+
+// Freeze rules for a rollback (backend overhaul plan, rollback step 1).
+// The same as firestore.rules except that no client can write friendships.
+// Deploy only with firebase.freeze.json. Change both files together.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function pairOf(a, b) { return a < b ? a + '_' + b : b + '_' + a; }
+    function profile(uid) { return /databases/$(database)/documents/userProfileData/$(uid); }
+    function usernameDoc(name) { return /databases/$(database)/documents/usernames/$(name); }
+    function validWriteId(w) { return w is string && w.size() <= 40; }
+
+    match /usersData/{userID} {
+      allow read, write: if request.auth.uid == userID;
+      match /{document=**} {
+        allow read, write: if request.auth.uid == userID;
+      }
+    }
+
+    match /userProfileData/{userID} {
+      allow read: if signedIn();
+      // The 1.9.x shape, plus an optional lastActiveAt. getAfter lets the
+      // sign-up batch write the usernames doc and the profile together. It
+      // also passes when the usernames doc already exists: the 1.9.x path
+      // (setUsername first) and the repair path in completeSignup.
+      allow create: if signedIn()
+        && me() == userID
+        && isNewProfile(request.resource.data)
+        && getAfter(usernameDoc(request.resource.data.username)).data.uid == me();
+      allow update: if signedIn()
+        && me() == userID
+        && validProfileUpdate();
+
+      // Old friend model, read by 1.9.x tabs until it is removed.
+      match /incomingFriendRequests/{friendUID} {
+        allow read: if request.auth.uid == userID;
+      }
+      match /outgoingFriendRequests/{friendUID} {
+        allow read: if request.auth.uid == userID;
+      }
+      match /friends/{friendUID} {
+        allow read: if signedIn();
+      }
+    }
+
+    // One claim per account, made in the sign-up batch together with the
+    // profile. exists() sees the state before the batch, getAfter the state
+    // after it. setUsername still writes here with admin access for 1.9.x.
+    match /usernames/{name} {
+      allow get, list: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid == me()
+        && validUsername(name)
+        && getAfter(profile(me())).data.username == name
+        && !exists(profile(me()));
+    }
+
+    // One doc per pair. pairId is the two uids sorted and joined with '_'.
+    // Frozen for a rollback: members can still read, nobody can write.
+    match /friendships/{pairId} {
+      allow get: if signedIn() && me() in pairId.split('_');
+      allow list: if signedIn() && me() in resource.data.users;
+      allow create, update, delete: if false;
+    }
+
+    // friendshipMigrations, migrationState, mail, outbox, and
+    // friendRequestEmailLog have no rule, so clients can't touch them.
+  }
+
+  // Same checks as setUsername in functions/src/callables.ts, plus the
+  // character set generateUsername produces.
+  function validUsername(name) {
+    return name.size() > 0 && name.size() <= 100
+      && name.matches('^[a-z0-9_]+$')
+      && !name.matches('^__.*__$');
+  }
+
+  // Matches what signupWithGoogle in src/services/auth.ts writes.
+  function isNewProfile(data) {
+    return data.keys().hasOnly(['createdAt', 'displayName', 'photoUrl', 'username', 'totalWorkouts', 'totalExercises', 'lastActive', 'lastActiveAt'])
+      && data.keys().hasAll(['createdAt', 'displayName', 'photoUrl', 'username', 'totalWorkouts', 'totalExercises'])
+      && data.createdAt is number
+      && data.displayName is string
+      && data.photoUrl is string
+      && data.username is string
+      && data.totalWorkouts == 0
+      && data.totalExercises == 0
+      && (!('lastActive' in data) || data.lastActive is number)
+      && (!('lastActiveAt' in data) || data.lastActiveAt == request.time);
+  }
+
+  // The owner may change only these three. The counts belong to triggers.
+  function validProfileUpdate() {
+    let changed = request.resource.data.diff(resource.data).affectedKeys();
+    let d = request.resource.data;
+    return changed.hasOnly(['displayName', 'photoUrl', 'lastActiveAt'])
+      && (!('displayName' in changed) || (d.displayName is string && d.displayName.size() <= 100))
+      && (!('photoUrl' in changed) || (d.photoUrl is string && d.photoUrl.size() <= 2048
+            && (d.photoUrl == '' || d.photoUrl.matches('^https://.*'))))
+      && (!('lastActiveAt' in changed) || d.lastActiveAt == request.time);
+  }
+}
