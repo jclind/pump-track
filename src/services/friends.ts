@@ -275,8 +275,13 @@ export const useFriendList = (kind: ListKind) => {
   const [list, setList] = useState<CombinedFriendsData[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  // A first snapshot that failed leaves the store ready with no pairs. That
+  // isn't an empty list, so the list stays null and the error shows. A later
+  // error keeps the lists already shown.
+  const neverLoaded = store.error !== null && list === null
+
   useEffect(() => {
-    if (!store.ready) return
+    if (!store.ready || neverLoaded) return
     let live = true
     combineWithProfiles(pairs)
       .then(res => {
@@ -292,11 +297,11 @@ export const useFriendList = (kind: ListKind) => {
     return () => {
       live = false
     }
-  }, [pairs, store.ready])
+  }, [pairs, store.ready, neverLoaded])
 
   return {
     list,
-    loading: !store.ready || (list === null && !error),
+    loading: !store.ready || (list === null && !error && !store.error),
     error: store.error ?? error,
   }
 }

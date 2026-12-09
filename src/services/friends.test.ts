@@ -121,7 +121,9 @@ import {
   resetFriendshipsStore,
   setFriendshipsUser,
   subscribeFriendships,
+  useFriendList,
 } from './friends'
+import { act, renderHook, waitFor } from '@testing-library/react'
 
 type Pair = {
   users: string[]
@@ -361,6 +363,30 @@ describe('listener store', () => {
     setFriendshipsUser('me')
     expect(live().map(l => l.uid)).toEqual(['me'])
     expect(getFriendshipsState().friends.map(p => p.other)).toEqual(['a'])
+  })
+
+  it('useFriendList stays null with the error when the first snapshot fails', async () => {
+    setFriendshipsUser('me')
+    const { result } = renderHook(() => useFriendList('friends'))
+    act(() => h.listeners[0].error(coded('unavailable')))
+    await act(async () => {})
+    expect(result.current).toEqual({
+      list: null,
+      loading: false,
+      error: OFFLINE,
+    })
+  })
+
+  it('useFriendList keeps the shown list when a later error comes', async () => {
+    h.profiles = { a: { username: 'alex' } }
+    setFriendshipsUser('me')
+    const { result } = renderHook(() => useFriendList('friends'))
+    act(() => push([pair('me', 'a', 'accepted')]))
+    await waitFor(() => expect(result.current.list).toHaveLength(1))
+    act(() => h.listeners[0].error(coded('unavailable')))
+    await act(async () => {})
+    expect(result.current.list).toHaveLength(1)
+    expect(result.current.error).toBe(OFFLINE)
   })
 
   it('a healthy listener is not restarted by a subscribe', () => {
