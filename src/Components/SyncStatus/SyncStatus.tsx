@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react'
-import { checkJournal, retryFailed, useSyncStatus } from '../../services/sync'
+import {
+  checkJournal,
+  dismissFailed,
+  retryFailed,
+  setSyncUser,
+  useSyncStatus,
+} from '../../services/sync'
 import './SyncStatus.scss'
 
 // Most saves finish well inside this, so a quick save shows nothing.
@@ -15,6 +21,12 @@ const SyncStatus = ({ uid }: { uid: string }) => {
   // StrictMode's double effect does no harm.
   useEffect(() => {
     checkJournal(uid)
+  }, [uid])
+
+  // A user switch or sign-out drops the last user's failed write.
+  useEffect(() => {
+    setSyncUser(uid)
+    return () => setSyncUser(null)
   }, [uid])
 
   useEffect(() => {
@@ -37,6 +49,14 @@ const SyncStatus = ({ uid }: { uid: string }) => {
         <span title={message ?? undefined}>{label} didn't save</span>
         <button type='button' onClick={retryFailed}>
           Retry
+        </button>
+        <button
+          type='button'
+          className='sync-status-dismiss'
+          aria-label='Dismiss'
+          onClick={dismissFailed}
+        >
+          ×
         </button>
       </>
     )

@@ -36,11 +36,13 @@ import {
   JOURNAL_KEY,
   JournalEntry,
   checkJournal,
+  dismissFailed,
   getSyncSnapshot,
   readJournal,
   resetSync,
   retryFailed,
   saveWrites,
+  setSyncUser,
 } from './sync'
 
 const deferred = () => {
@@ -115,22 +117,71 @@ describe('sync status', () => {
     expect(getSyncSnapshot().state).toBe('saved')
   })
 
-  it('is failed with the label after a refusal, and Retry runs the write again', async () => {
+  it('a refusal inside the wait throws to the caller and shows no chip', async () => {
+    await expect(
+      saveWrites([{ start: () => Promise.reject(new Error('nope')) }], {
+        label: 'Edit',
+      })
+    ).rejects.toThrow('nope')
+    expect(getSyncSnapshot().state).toBe('saved')
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('a late refusal shows the failed chip, no toast, and Retry runs the write again', async () => {
+    setOnline(false)
+    const d = deferred()
     const start = vi
       .fn()
-      .mockRejectedValueOnce(new Error('nope'))
+      .mockReturnValueOnce(d.promise)
       .mockResolvedValueOnce(undefined)
-    await expect(saveWrites([{ start }], { label: 'Edit' })).rejects.toThrow(
-      'nope'
-    )
+    await saveWrites([{ start }], { label: 'Edit' })
+    setOnline(true)
+    d.reject(new Error('nope'))
+    await flush()
     expect(getSyncSnapshot()).toEqual({
       state: 'failed',
       label: 'Edit',
       message: 'nope',
     })
+    expect(toast.error).not.toHaveBeenCalled()
     retryFailed()
     await flush()
     expect(start).toHaveBeenCalledTimes(2)
+    expect(getSyncSnapshot().state).toBe('saved')
+  })
+
+  it('Dismiss clears the failed chip without a retry', async () => {
+    setOnline(false)
+    const d = deferred()
+    const start = vi.fn(() => d.promise)
+    await saveWrites([{ start }], { label: 'Edit' })
+    d.reject(new Error('nope'))
+    await flush()
+    expect(getSyncSnapshot().state).toBe('failed')
+    dismissFailed()
+    expect(getSyncSnapshot().state).toBe('saved')
+    expect(start).toHaveBeenCalledTimes(1)
+  })
+
+  it("a user switch or sign-out drops the last user's failed chip", async () => {
+    setOnline(false)
+    const d = deferred()
+    await saveWrites([{ start: () => d.promise }], { label: 'Edit' })
+    d.reject(new Error('nope'))
+    await flush()
+    setSyncUser('u1')
+    expect(getSyncSnapshot().state).toBe('failed')
+    setSyncUser('u2')
+    expect(getSyncSnapshot().state).toBe('saved')
+  })
+
+  it('a late refusal that lands after a user switch shows no chip', async () => {
+    setOnline(false)
+    const d = deferred()
+    await saveWrites([{ start: () => d.promise }], { label: 'Edit' })
+    h.uid = 'u2'
+    d.reject(new Error('nope'))
+    await flush()
     expect(getSyncSnapshot().state).toBe('saved')
   })
 

@@ -38,6 +38,14 @@
       filter: brightness(0.92);
     }
   }
+
+  .sync-status-dismiss {
+    width: 24px;
+    padding: 0;
+    background: transparent;
+    color: $secondary-text;
+    font-size: 1rem;
+  }
 }
 
 .sync-status-dot {

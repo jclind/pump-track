@@ -98,7 +98,10 @@ const removeEntry = (id: string) => {
 
 let openWrites = 0
 let startupChecks = 0
+// Only a refusal that came after the caller moved on sets this. The uid is the
+// user who made the write, so another user never sees or retries it.
 let failure: {
+  uid: string | null
   label: string
   message: string
   retry: () => void
@@ -158,6 +161,20 @@ export const retryFailed = () => {
   current?.retry()
 }
 
+export const dismissFailed = () => {
+  failure = null
+  emit()
+}
+
+// Called with the signed-in uid, or null on sign-out. Drops a failure that
+// belongs to another user.
+export const setSyncUser = (uid: string | null) => {
+  if (failure && failure.uid !== uid) {
+    failure = null
+    emit()
+  }
+}
+
 // For tests.
 export const resetSync = () => {
   openWrites = 0
@@ -169,10 +186,18 @@ export const resetSync = () => {
 
 // ---------- writes ----------
 
+// One save as the caller sees it: `waiting` while the caller still awaits the
+// result, `late` once it moved on, `thrown` once it got a refusal.
+type SaveContext = { phase: 'waiting' | 'late' | 'thrown' }
+
 // Journals one write, starts it, and tracks it until it settles. The
 // returned promise rejects with the write's own error.
-const track = (write: SyncWrite, opts: SaveOptions): Promise<void> => {
-  const uid = auth?.currentUser?.uid
+const track = (
+  write: SyncWrite,
+  opts: SaveOptions,
+  ctx: SaveContext
+): Promise<void> => {
+  const uid = auth?.currentUser?.uid ?? null
   const entryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   const journal = write.journal && uid ? write.journal : null
   if (journal) {
@@ -214,12 +239,19 @@ const track = (write: SyncWrite, opts: SaveOptions): Promise<void> => {
         emit()
         return
       }
-      failure = {
-        label: opts.label,
-        message: (opts.message ?? errorMessage)(error),
-        retry: () => {
-          saveWrites([write], opts).catch(() => {})
-        },
+      // A refusal inside the wait goes to the caller, which undoes its screen
+      // or keeps its form open, so a Retry here would fight it. Only a late
+      // refusal, from the user who is still signed in, gets the chip.
+      if (ctx.phase === 'late' && (auth?.currentUser?.uid ?? null) === uid) {
+        console.log(error)
+        failure = {
+          uid,
+          label: opts.label,
+          message: (opts.message ?? errorMessage)(error),
+          retry: () => {
+            saveWrites([write], opts).catch(() => {})
+          },
+        }
       }
       emit()
       throw error
@@ -227,24 +259,21 @@ const track = (write: SyncWrite, opts: SaveOptions): Promise<void> => {
   )
 }
 
-// Offline, a write's promise stays open until the device reconnects, though
-// the cache already shows the write. This waits at most SERVER_WAIT_MS, and
-// not at all offline. A refusal inside the wait throws to the caller. A later
-// one shows a toast, since the caller has moved on.
-export const waitForCommit = async (
+// Waits at most SERVER_WAIT_MS for the commit, and not at all offline. A
+// refusal inside the wait throws. `onLate` handles a later one.
+const waitFor = async (
   commit: Promise<unknown>,
-  label: string,
-  message: (error: unknown) => string = errorMessage
+  ctx: SaveContext,
+  onLate: (error: unknown) => void
 ): Promise<void> => {
-  let callerGone = false
   const watched = commit.then(
     () => 'done' as const,
     (error: unknown) => {
-      if (!callerGone) throw error
-      console.log(error)
-      toast.error(`${label} didn't save: ${message(error)}`, {
-        position: 'bottom-center',
-      })
+      if (ctx.phase === 'waiting') {
+        ctx.phase = 'thrown'
+        throw error
+      }
+      onLate(error)
       return 'done' as const
     }
   )
@@ -257,19 +286,38 @@ export const waitForCommit = async (
   try {
     await Promise.race([watched, timeout])
   } finally {
-    callerGone = true
+    if (ctx.phase === 'waiting') ctx.phase = 'late'
     clearTimeout(timer)
   }
 }
 
+// Offline, a write's promise stays open until the device reconnects, though
+// the cache already shows the write. This waits at most SERVER_WAIT_MS, and
+// not at all offline. A refusal inside the wait throws to the caller. A later
+// one shows a toast, since the caller has moved on.
+export const waitForCommit = (
+  commit: Promise<unknown>,
+  label: string,
+  message: (error: unknown) => string = errorMessage
+): Promise<void> =>
+  waitFor(commit, { phase: 'waiting' }, error => {
+    console.log(error)
+    toast.error(`${label} didn't save: ${message(error)}`, {
+      position: 'bottom-center',
+    })
+  })
+
 // The one way a user write is made, waited on, and reported. A multi-batch
-// import passes one SyncWrite per batch, each with its own journal entry.
-export const saveWrites = (writes: SyncWrite[], opts: SaveOptions) =>
-  waitForCommit(
-    Promise.all(writes.map(write => track(write, opts))),
-    opts.label,
-    opts.message
+// import passes one SyncWrite per batch, each with its own journal entry. A
+// late refusal shows the failed chip with Retry instead of a toast.
+export const saveWrites = (writes: SyncWrite[], opts: SaveOptions) => {
+  const ctx: SaveContext = { phase: 'waiting' }
+  return waitFor(
+    Promise.all(writes.map(write => track(write, opts, ctx))),
+    ctx,
+    () => {}
   )
+}
 
 // ---------- startup check ----------
 
