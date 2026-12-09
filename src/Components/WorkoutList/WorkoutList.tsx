@@ -67,8 +67,7 @@ const ExerciseItem = ({
       key={exercise.id}
     />
   )
-  // A blank row saved with the workout has nothing to mark.
-  if (exercise.name || !exercise.originalString.trim()) return textarea
+  if (exercise.name) return textarea
   return (
     <div className='exercise-item'>
       {textarea}
@@ -349,15 +348,16 @@ const WorkoutList = ({
                 </div>
               </div>
               <div className='exercise-list'>
-                {workout.exercises.map(exercise => {
-                  return (
+                {/* The form used to save blank rows, so old workouts hold some. */}
+                {workout.exercises
+                  .filter(exercise => exercise.originalString.trim())
+                  .map(exercise => (
                     <ExerciseItem
                       key={`${exercise.id}:${exercise.originalString}`}
                       exercise={exercise}
                       handleUpdateExercise={handleUpdateExercise}
                     />
-                  )
-                })}
+                  ))}
               </div>
             </div>
           )

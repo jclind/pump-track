@@ -65,6 +65,36 @@ describe('ExerciseList add workout', () => {
   })
 })
 
+describe('ExerciseList form', () => {
+  it('leaves blank rows out of the saved workout', async () => {
+    mocks.addWorkout.mockResolvedValue(undefined)
+    render(<Harness />)
+    await screen.findByDisplayValue('bench 100 5')
+    fireEvent.click(screen.getByRole('button', { name: 'Add Exercise' }))
+    expect(screen.getAllByText(/^Exercise \d$/)).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Workout' }))
+    await waitFor(() =>
+      expect(mocks.addWorkout).toHaveBeenCalledWith('push', [
+        { id: 'a', text: 'bench 100 5' },
+      ])
+    )
+  })
+
+  it('tabs from the title straight to the first exercise', async () => {
+    const { container } = render(<Harness />)
+    const exercise = await screen.findByDisplayValue('bench 100 5')
+    // The clear button shows only while the title has focus.
+    fireEvent.focus(screen.getByLabelText('Workout Title'))
+    expect(screen.getByLabelText('Clear input')).toBeTruthy()
+    const stops = [
+      ...container.querySelectorAll<HTMLElement>('input, button'),
+    ].filter(el => el.tabIndex >= 0)
+    expect(stops[0]).toBe(screen.getByLabelText('Workout Title'))
+    expect(stops[1]).toBe(exercise)
+  })
+})
+
 describe('ExerciseList not in history', () => {
   it('nameless exercise shows not in history', async () => {
     render(<Harness />)
