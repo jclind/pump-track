@@ -109,7 +109,7 @@ test('usernames: readable signed in, refused signed out', async () => {
   await assertSucceeds(getDoc(doc(db(C), 'usernames', 'alicename')))
   await assertFails(getDoc(doc(anon(), 'usernames', 'alicename')))
 })
-test('usernames: client write refused', async () => {
+test('usernames: lone client write refused (no profile in batch)', async () => {
   await assertFails(setDoc(doc(db(C), 'usernames', 'carolname'), { uid: C }))
   await assertFails(deleteDoc(doc(db(A), 'usernames', 'alicename')))
   await assertFails(setDoc(doc(anon(), 'usernames', 'anonname'), { uid: 'x' }))
