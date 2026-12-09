@@ -170,8 +170,27 @@ test('accept with the requester deleted from Auth: both counts updated, no mail 
   assert.equal((await profile('t-f')).numFriends, 1)
 })
 
+test('older account with its username only in usernames: the email links to that name', async () => {
+  // t-v's profile has no username; the usernames doc is the only record.
+  await db.doc('userProfileData/t-v').update({ username: FieldValue.delete() })
+  await db.doc('usernames/legacyv').set({ uid: 't-v' })
+  const pending = { users: ['t-v', 't-w'], requester: 't-w', recipient: 't-v', status: 'pending' }
+  await fns.handleFriendshipChange('legacy-username', pending, { ...pending, status: 'accepted' }, async () => {})
+  const mail = await db.doc('mail/legacy-username').get()
+  assert.ok(mail.exists)
+  assert.equal(mail.data().to[0], email('t-w'))
+  assert.match(mail.data().message.html, /\/user\/legacyv"/)
+})
+
 test('recount error is rethrown after the email step', async () => {
   const pending = { users: ['t-h', 't-i'], requester: 't-h', recipient: 't-i', status: 'pending' }
+  // The accepted pair doc exists, as it would on a real retry. Its own
+  // trigger recounts, so wait for that, then zero the counts by hand. Only a
+  // recount in the replay below can bring them back to 1.
+  await db.doc(`friendships/${pair('t-h', 't-i')}`).set({ ...pending, status: 'accepted' })
+  await until(async () => ({ ok: (await profile('t-h')).numFriends === 1 && (await profile('t-i')).numFriends === 1 }))
+  await settle()
+  await Promise.all(['t-h', 't-i'].map(u => db.doc(`userProfileData/${u}`).update({ numFriends: 0 })))
   const failing = async () => { throw new Error('recount failed') }
   await assert.rejects(
     fns.handleFriendshipChange('recount-error', pending, { ...pending, status: 'accepted' }, failing),
@@ -182,6 +201,8 @@ test('recount error is rethrown after the email step', async () => {
   // The retry recounts and finds the mail doc, so it sends nothing twice.
   await fns.handleFriendshipChange('recount-error', pending, { ...pending, status: 'accepted' })
   assert.equal(await mailCount(m => m.to[0] === email('t-h')), 1)
+  assert.equal((await profile('t-h')).numFriends, 1)
+  assert.equal((await profile('t-i')).numFriends, 1)
 })
 
 test('event older than 2 h dropped with a log line', async () => {
@@ -208,6 +229,26 @@ test('event older than 2 h dropped with a log line', async () => {
   // A fresh event through the same handler does the recount.
   await fns.onWorkoutWritten.run({ id: 'fresh-1', time: new Date().toISOString(), params: { uid: 't-s', workoutId: 'w' } })
   assert.deepEqual([(await profile('t-s')).totalWorkouts, (await profile('t-s')).totalExercises], [0, 0])
+})
+
+test('event with a missing or unparseable time is dropped as stale with a log line', async () => {
+  const lines = []
+  const write = process.stderr.write
+  process.stderr.write = chunk => { lines.push(String(chunk)); return true }
+  let results
+  try {
+    results = [
+      fns.isStaleEvent({ id: 'no-time' }),
+      fns.isStaleEvent({ id: 'bad-time', time: 'not a date' }),
+      fns.isStaleEvent({ id: 'fresh', time: new Date().toISOString() }),
+    ]
+  } finally {
+    process.stderr.write = write
+  }
+  assert.deepEqual(results, [true, true, false])
+  const logged = lines.filter(l => l.includes('dropped event with no usable time')).map(l => JSON.parse(l))
+  assert.deepEqual(logged.map(l => l.id), ['no-time', 'bad-time'])
+  assert.equal(logged[0].severity, 'ERROR')
 })
 
 // Same shape as tracker.ts importWorkouts + commitInChunks: workout doc, then
