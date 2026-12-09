@@ -28,7 +28,12 @@ import { errorMessage, signInErrorMessage } from '../util/errorMessage'
 
 const reportError = (error: unknown) => {
   console.log(error)
-  toast.error(errorMessage(error), { position: 'bottom-center' })
+  const offline = (error as { code?: unknown } | null)?.code === 'unavailable'
+  const message = offline
+    ? "You're offline, so this didn't load."
+    : errorMessage(error)
+  // One toast per message: a page can make several reads that all fail alike.
+  toast.error(message, { id: message, position: 'bottom-center' })
 }
 
 // Closing the Google popup, or opening a second one, shows nothing.
@@ -161,15 +166,20 @@ export const logout = async () => {
   }
 }
 
-// Returns null when no user has this username.
+// Null when no user has this username, undefined when the read failed, which
+// shows its own message.
 export const getUserData = async (
   username: string
-): Promise<UserProfileDataType | null> => {
+): Promise<UserProfileDataType | null | undefined> => {
   const uid = await getUIDFromUsername(username)
-  if (!uid) return null
-  const userDataRes = await getDoc(doc(db, 'userProfileData', uid))
-  if (!userDataRes.exists()) return null
-  return userDataRes.data() as UserProfileDataType
+  if (!uid) return uid
+  try {
+    const userDataRes = await getDoc(doc(db, 'userProfileData', uid))
+    if (!userDataRes.exists()) return null
+    return userDataRes.data() as UserProfileDataType
+  } catch (error) {
+    reportError(error)
+  }
 }
 
 // Usernames end up in URLs (/user/:username) and Firestore doc ids, so keep

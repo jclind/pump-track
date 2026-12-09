@@ -31,7 +31,9 @@ import { signInErrorMessage } from './util/errorMessage'
 import * as Sentry from '@sentry/react'
 
 // chart.js and moment are only needed here, so they load with this page.
-const Charts = lazy(() => import('./Pages/Charts/Charts'))
+const loadCharts = () => import('./Pages/Charts/Charts')
+const Charts = lazy(loadCharts)
+const CHARTS_PRELOAD_MS = 3000
 
 Sentry.init({
   dsn: import.meta.env.VITE_SENTRY_DSN,
@@ -130,6 +132,16 @@ function App() {
       clearTimeout(timeoutId)
     }
   }, [signInPhase])
+
+  // Fetched early, so Charts still opens if the signal drops later.
+  const signedIn = Boolean(user)
+  useEffect(() => {
+    if (!signedIn) return
+    const timer = setTimeout(() => {
+      loadCharts().catch(() => {})
+    }, CHARTS_PRELOAD_MS)
+    return () => clearTimeout(timer)
+  }, [signedIn])
 
   // A second click opens a new popup, and Firebase cancels the first one with
   // auth/cancelled-popup-request, which shows nothing.
