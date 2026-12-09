@@ -43,6 +43,8 @@ const email = uid => `${uid}@example.com`
 const mails = async (pred = () => true) =>
   (await db.collection('mail').get()).docs.map(d => d.data()).filter(pred)
 const mailCount = async pred => (await mails(pred)).length
+// Matches mail to any of these uids, so other test files' mail doesn't count.
+const to = (...uids) => m => uids.includes(m.to[0]?.replace(/@example\.com$/, ''))
 const profile = async uid => (await db.doc(`userProfileData/${uid}`).get()).data()
 // Waits until mail and these tests' profiles stop changing for 1.5 s.
 const settle = async () => {
@@ -105,14 +107,14 @@ test('remove: numFriends 0 on both sides', async () => {
 // skipped the accepted email on migrated docs. Now `migrated` only suppresses
 // the request email.
 test('migrated pending then accepted sends one accepted email', async () => {
-  const start = await mailCount()
+  const start = await mailCount(to('t-a', 't-c', 't-d'))
   await db.doc(`friendships/${pair('t-a', 't-c')}`).set(req('t-a', 't-c', { status: 'accepted', migrated: true }))
   const ref = db.doc(`friendships/${pair('t-d', 't-c')}`)
   await ref.set(req('t-d', 't-c', { migrated: true }))
   const r = await until(async () => ({ ok: (await profile('t-c')).numFriends === 1 }))
   assert.ok(r.ok, 'migrated accepted pair counts')
   await settle()
-  assert.equal(await mailCount(), start, 'migrated docs send no request email')
+  assert.equal(await mailCount(to('t-a', 't-c', 't-d')), start, 'migrated docs send no request email')
 
   await ref.update({ status: 'accepted', acceptedAt: FieldValue.serverTimestamp() })
   const r2 = await until(async () => ({ ok: (await profile('t-c')).numFriends === 2 }))
@@ -121,19 +123,19 @@ test('migrated pending then accepted sends one accepted email', async () => {
   const toD = await mails(m => m.to[0] === email('t-d'))
   assert.equal(toD.length, 1)
   assert.equal(toD[0].message.subject, 'Friend Request Accepted')
-  assert.equal(await mailCount(), start + 1)
+  assert.equal(await mailCount(to('t-a', 't-c', 't-d')), start + 1)
   assert.equal((await profile('t-d')).numFriends, 1)
 })
 
 test('same event handled twice sends one email (direct handler call)', async () => {
-  const start = await mailCount()
+  const start = await mailCount(to('t-d', 't-e'))
   const pending = { users: ['t-d', 't-e'], requester: 't-d', recipient: 't-e', status: 'pending' }
   await fns.handleFriendshipChange('dup-request', undefined, pending)
   await fns.handleFriendshipChange('dup-request', undefined, pending)
   const accepted = { ...pending, status: 'accepted' }
   await fns.handleFriendshipChange('dup-accept', pending, accepted)
   await fns.handleFriendshipChange('dup-accept', pending, accepted)
-  assert.equal(await mailCount() - start, 2)
+  assert.equal(await mailCount(to('t-d', 't-e')) - start, 2)
 })
 
 test('rapid accept then remove, 10 rounds: numFriends ends at 0', async () => {
