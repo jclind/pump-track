@@ -354,6 +354,23 @@ describe('reads', () => {
     expect(await getNumberOfFriends('sam')).toBe(7)
   })
 
+  it("another user's friend count skips the profile cache", async () => {
+    h.profiles = { 'uid-sam': { username: 'sam', numFriends: 7 } }
+    setFriendshipsUser('me')
+    await combineWithProfiles([
+      {
+        pairId: 'me_uid-sam',
+        other: 'uid-sam',
+        status: 'accepted',
+        requester: 'me',
+        recipient: 'uid-sam',
+        date: 1,
+      },
+    ])
+    h.profiles = { 'uid-sam': { username: 'sam', numFriends: 8 } }
+    expect(await getNumberOfFriends('sam')).toBe(8)
+  })
+
   it('own friend count comes from the listener', async () => {
     setFriendshipsUser('me')
     push([pair('me', 'a', 'accepted'), pair('b', 'me')])

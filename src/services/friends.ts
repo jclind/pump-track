@@ -415,15 +415,17 @@ export const getFriendshipStatus = async (
 }
 
 // Own count comes from the listener. Another user's count is the
-// trigger-kept `numFriends` on their profile.
+// trigger-kept `numFriends` on their profile, read fresh each time.
 export const getNumberOfFriends = async (username: string | null = null) => {
   try {
     const me = auth?.currentUser?.uid
     const uid = username ? await getUIDFromUsername(username) : me
     if (!uid) return undefined
     if (uid === me) return (await whenReady()).friends.length
-    const profile = await getProfile(uid)
-    return (profile as { numFriends?: number } | null)?.numFriends ?? 0
+    // Read fresh: the session profile cache would show a stale count.
+    const snap = await getDoc(doc(db, 'userProfileData', uid))
+    const profile = snap.data() as { numFriends?: number } | undefined
+    return profile?.numFriends ?? 0
   } catch (error) {
     console.log(error)
     return undefined
