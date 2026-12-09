@@ -1,3 +1,4 @@
+import SyncStatus from './Components/SyncStatus/SyncStatus'
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import Modal from 'react-modal'
 import { auth, emulatorsOn } from './services/firestore'
@@ -162,6 +163,7 @@ function App() {
         </div>
       </div>
       <Toaster />
+      {user && <SyncStatus uid={user.uid} />}
       {user ? (
         <Routes>
           <Route

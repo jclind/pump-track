@@ -1,0 +1,56 @@
+@import '../../helpers.scss';
+
+// Fixed under the nav, so showing it never moves the page.
+.sync-status {
+  position: fixed;
+  top: calc(#{$navbar-height} + 8px);
+  right: 12px;
+  z-index: 50;
+  pointer-events: none;
+}
+
+.sync-status-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid $border-color;
+  border-radius: 16px;
+  background: $secondary-background;
+  color: $secondary-text;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+  pointer-events: auto;
+
+  button {
+    height: 24px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 12px;
+    background: $secondary;
+    color: $white-text;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+
+    &:hover {
+      filter: brightness(0.92);
+    }
+  }
+}
+
+.sync-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: $tertiary-text;
+}
+
+.sync-status-saving .sync-status-dot {
+  background: $secondary;
+}
+
+.sync-status-failed .sync-status-dot {
+  background: $error-red;
+}
