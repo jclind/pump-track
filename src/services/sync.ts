@@ -271,7 +271,9 @@ const track = (
           label: opts.label,
           message: (opts.message ?? errorMessage)(error),
           retry: () => {
-            saveWrites([write], opts).catch(() => {})
+            // A Retry has no caller screen to undo, so it runs late from the
+            // start, and a second refusal brings the chip back.
+            saveWrites([write], opts, 'late').catch(() => {})
           },
         })
       }
@@ -332,8 +334,12 @@ export const waitForCommit = (
 // The one way a user write is made, waited on, and reported. A multi-batch
 // import passes one SyncWrite per batch, each with its own journal entry. A
 // late refusal shows the failed chip with Retry instead of a toast.
-export const saveWrites = (writes: SyncWrite[], opts: SaveOptions) => {
-  const ctx: SaveContext = { phase: 'waiting' }
+export const saveWrites = (
+  writes: SyncWrite[],
+  opts: SaveOptions,
+  phase: 'waiting' | 'late' = 'waiting'
+) => {
+  const ctx: SaveContext = { phase }
   return waitFor(
     Promise.all(writes.map(write => track(write, opts, ctx))),
     ctx,

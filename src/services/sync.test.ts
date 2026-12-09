@@ -239,6 +239,27 @@ describe('sync status', () => {
     expect(getSyncSnapshot().state).toBe('saved')
   })
 
+  it('a Retry refused inside the wait brings the chip back', async () => {
+    setOnline(false)
+    const d = deferred()
+    const start = vi
+      .fn()
+      .mockReturnValueOnce(d.promise)
+      .mockRejectedValueOnce(new Error('again'))
+    await saveWrites([{ start }], { label: 'Edit' })
+    setOnline(true)
+    d.reject(new Error('nope'))
+    await flush()
+    retryFailed()
+    await flush()
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(getSyncSnapshot()).toEqual({
+      state: 'failed',
+      label: 'Edit',
+      message: 'again',
+    })
+  })
+
   it('Dismiss clears the failed chip without a retry', async () => {
     setOnline(false)
     const d = deferred()
