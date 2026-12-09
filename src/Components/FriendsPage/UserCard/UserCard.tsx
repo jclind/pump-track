@@ -2,9 +2,9 @@ import React, { useState } from 'react'
 import './UserCard.scss'
 import { CombinedFriendsData } from '../../../types'
 import {
-  acceptFriendRequest,
+  acceptFriendRequestFrom,
+  deleteFriendship,
   removeFriend,
-  removeIncomingRequest,
   removeOutgoingRequest,
 } from '../../../services/friends'
 import { TailSpin } from 'react-loader-spinner'
@@ -47,7 +47,7 @@ const IncomingActions = ({
     e.preventDefault()
     if (user && setNumIncoming) {
       setDenyRequestLoading(true)
-      removeIncomingRequest(user.username)
+      deleteFriendship(user.friendUID)
         .then(() => {
           setIsDenied(true)
           setDenyRequestLoading(false)
@@ -67,7 +67,7 @@ const IncomingActions = ({
     e.preventDefault()
     if (user && setNumIncoming && setNumFriends) {
       setAcceptRequestLoading(true)
-      acceptFriendRequest(user.username)
+      acceptFriendRequestFrom(user.friendUID)
         .then(() => {
           setAcceptRequestLoading(false)
           setIsFriends(true)
