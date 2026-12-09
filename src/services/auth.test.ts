@@ -26,6 +26,9 @@ let holdCommit = false
 let releaseCommit = () => {}
 // Names someone else claims between the read and the commit
 const raced = new Set<string>()
+// Runs once at the next commit and makes it fail, like another tab of the
+// same user committing its own sign-up first
+let otherTab: (() => void) | null = null
 
 const T1 = 'Tue, 10 Nov 2026 19:14:30 GMT'
 const T2 = 'Wed, 11 Nov 2026 08:00:00 GMT'
@@ -86,7 +89,10 @@ vi.mock('firebase/firestore', () => ({
           await new Promise<void>(resolve => (releaseCommit = resolve))
         }
         const name = writes.find(([r]) => r.coll === 'usernames')?.[0].id
-        if (name && raced.has(name)) {
+        const other = otherTab
+        otherTab = null
+        other?.()
+        if (other || (name && raced.has(name))) {
           throw Object.assign(new Error('Missing or insufficient permissions.'), {
             code: 'permission-denied',
           })
@@ -115,6 +121,7 @@ beforeEach(() => {
   profileWrites.length = 0
   profiles.clear()
   raced.clear()
+  otherTab = null
   holdCommit = false
   lastSignInTime = T1
   localStorage.clear()
@@ -213,6 +220,37 @@ describe('signupWithGoogle', () => {
     expect(profileWrites[0].username).toMatch(/^samlee\d{7}$/)
     expect(profileWrites[0].username).not.toBe('samlee8070000')
     expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('stays signed in when another tab of the same user signs up first', async () => {
+    otherTab = () => {
+      usernames.push({ id: 'samlee8070000', uid: 'u1' })
+      profiles.add('u1')
+    }
+    await signupWithGoogle()
+    expect(commits).toEqual([])
+    expect(signOut).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(auth.currentUser).not.toBeNull()
+  })
+
+  it('writes only the profile when another tab took a name but has no profile yet', async () => {
+    otherTab = () => usernames.push({ id: 'samlee8070000', uid: 'u1' })
+    await signupWithGoogle()
+    expect(commits).toEqual([['userProfileData/u1']])
+    expect(profileWrites[0]).toMatchObject({ username: 'samlee8070000' })
+    expect(signOut).not.toHaveBeenCalled()
+  })
+
+  it('stays signed in when another tab writes the profile before the profile-only batch', async () => {
+    lastSignInTime = T2
+    usernames.push({ id: 'samlee8070000', uid: 'u1' })
+    otherTab = () => profiles.add('u1')
+    await signupWithGoogle()
+    expect(commits).toEqual([])
+    expect(signOut).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(auth.currentUser).not.toBeNull()
   })
 
   it('reports an error and signs out when every name is taken', async () => {

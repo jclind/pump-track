@@ -94,29 +94,33 @@ const completeSignup = async (user: User) => {
     lastActiveAt: serverTimestamp(),
   })
 
-  const owned = await findUsernameForUid(uid)
-  if (owned) {
-    const batch = writeBatch(db)
-    batch.set(userProfileDocRef, profileFor(owned))
-    await batch.commit()
-    return
-  }
-
+  // A permission-denied can mean another tab signed up this same uid first.
+  // Then the profile exists, or the uid owns a name, and a new name would only
+  // fail again, so each try after a loss reads both again.
+  let lost = false
   for (let attempt = 0; attempt < USERNAME_ATTEMPTS; attempt++) {
-    const suffix =
-      attempt === 0 ? createdAt.toString().slice(-7) : randomSuffix()
-    const username = generateUsername(name, suffix)
-    const usernameRef = doc(db, 'usernames', username)
-    if ((await getDoc(usernameRef)).exists()) continue
+    if (lost && (await getDoc(userProfileDocRef)).exists()) return
+    lost = false
     const batch = writeBatch(db)
-    batch.set(usernameRef, { uid })
-    batch.set(userProfileDocRef, profileFor(username))
+    const owned = await findUsernameForUid(uid)
+    if (owned) {
+      batch.set(userProfileDocRef, profileFor(owned))
+    } else {
+      const suffix =
+        attempt === 0 ? createdAt.toString().slice(-7) : randomSuffix()
+      const username = generateUsername(name, suffix)
+      const usernameRef = doc(db, 'usernames', username)
+      if ((await getDoc(usernameRef)).exists()) continue
+      batch.set(usernameRef, { uid })
+      batch.set(userProfileDocRef, profileFor(username))
+    }
     try {
       await batch.commit()
       return
     } catch (error) {
-      // Someone else claimed the name between the read and the commit.
+      // Someone claimed the name, or created this profile, after the reads.
       if (!isPermissionDenied(error)) throw error
+      lost = true
     }
   }
   throw pickedNoUsername()
