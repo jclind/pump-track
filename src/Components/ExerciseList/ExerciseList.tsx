@@ -225,14 +225,14 @@ const ExerciseList = ({
   const [titleNextFocusRef, setTitleNextFocusRef] =
     useState<React.RefObject<HTMLInputElement | null>>()
 
-  const clearCurrWorkout = async () => {
-    await updateCurrentWorkout('', [generateNewExercise()]).catch(
+  const clearCurrWorkout = () => {
+    setWorkoutTitle('')
+    setExercises([generateNewExercise()])
+    updateCurrentWorkout('', [generateNewExercise()]).catch(
       (error: unknown) => {
         toast.error(errorMessage(error), { position: 'bottom-center' })
       }
     )
-    setWorkoutTitle('')
-    setExercises([generateNewExercise()])
   }
 
   useEffect(() => {
@@ -299,11 +299,11 @@ const ExerciseList = ({
   const handleAddWorkout = () => {
     setAddWorkoutLoading(true)
     addWorkout(workoutTitle, filledExercises)
-      .then(async workoutData => {
+      .then(workoutData => {
         // addWorkout has already shown its own error when this is undefined.
         if (!workoutData) return
         setWorkoutList(prev => [workoutData, ...prev])
-        await clearCurrWorkout()
+        clearCurrWorkout()
       })
       .catch((error: unknown) => {
         console.log(error)

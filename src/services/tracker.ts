@@ -59,6 +59,14 @@ const afterSave = async (followUp: () => Promise<void>) => {
   }
 }
 
+// The counts shown on the profile. Not awaited: this is a Cloud Function that
+// can take seconds on a cold start, and nothing on screen waits for it.
+const countInBackground = (numWorkouts: number, numExercises: number) => {
+  updateTotalWorkoutsAndExercises(numWorkouts, numExercises).catch(
+    (error: unknown) => console.log(error)
+  )
+}
+
 // A write with no data is a delete.
 type PendingWrite = { ref: DocumentReference; data?: DocumentData }
 
@@ -140,10 +148,10 @@ export const addWorkout = async (
         { ref: workoutDocRef, data: { ...workoutData } },
         ...writes,
       ])
+      countInBackground(1, titles.length)
       await afterSave(async () => {
         await updateUniqueTitles('workoutTitles', workoutTitle)
         await updateUniqueTitles('exerciseTitles', titles)
-        await updateTotalWorkoutsAndExercises(1, titles.length)
         await updateUserActivity()
       })
 
@@ -198,13 +206,10 @@ export const importWorkouts = async (
   })
 
   await commitInChunks(writes)
+  countInBackground(imported.length, exerciseTitles.length)
   await afterSave(async () => {
     await updateUniqueTitles('workoutTitles', workoutTitles)
     await updateUniqueTitles('exerciseTitles', exerciseTitles)
-    await updateTotalWorkoutsAndExercises(
-      imported.length,
-      exerciseTitles.length
-    )
   })
   return imported
 }
@@ -235,13 +240,13 @@ export const deleteWorkout = async (workoutID: string) => {
   })
 
   await commitInChunks(writes)
+  countInBackground(
+    workoutSnapshot.exists() ? -1 : 0,
+    -exercisesQuerySnapshot.size
+  )
   await afterSave(async () => {
     await updateUniqueTitles('workoutTitles', null, workoutName)
     await updateUniqueTitles('exerciseTitles', null, exerciseTitles)
-    await updateTotalWorkoutsAndExercises(
-      workoutSnapshot.exists() ? -1 : 0,
-      -exercisesQuerySnapshot.size
-    )
   })
 }
 
@@ -555,7 +560,7 @@ export const updateExercise = async (
   if (!name) {
     if (existing.exists()) {
       await deleteDoc(exerciseDocRef)
-      await afterSave(() => updateTotalWorkoutsAndExercises(0, -1))
+      countInBackground(0, -1)
     }
   } else if (existing.exists()) {
     await updateDoc(exerciseDocRef, {
@@ -573,7 +578,7 @@ export const updateExercise = async (
       index,
       maxWeight,
     })
-    await afterSave(() => updateTotalWorkoutsAndExercises(0, 1))
+    countInBackground(0, 1)
   }
 
   if (name !== (oldName ?? '')) {
