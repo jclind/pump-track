@@ -187,8 +187,12 @@ export const resetSync = () => {
 // ---------- writes ----------
 
 // One save as the caller sees it: `waiting` while the caller still awaits the
-// result, `late` once it moved on, `thrown` once it got a refusal.
-type SaveContext = { phase: 'waiting' | 'late' | 'thrown' }
+// result, `late` once it moved on, `thrown` once it got a refusal. `failed`
+// holds the late-refused writes, so Retry reruns all of them together.
+type SaveContext = {
+  phase: 'waiting' | 'late' | 'thrown'
+  failed: SyncWrite[]
+}
 
 // Journals one write, starts it, and tracks it until it settles. The
 // returned promise rejects with the write's own error.
@@ -244,12 +248,13 @@ const track = (
       // refusal, from the user who is still signed in, gets the chip.
       if (ctx.phase === 'late' && (auth?.currentUser?.uid ?? null) === uid) {
         console.log(error)
+        ctx.failed.push(write)
         failure = {
           uid,
           label: opts.label,
           message: (opts.message ?? errorMessage)(error),
           retry: () => {
-            saveWrites([write], opts).catch(() => {})
+            saveWrites(ctx.failed, opts).catch(() => {})
           },
         }
       }
@@ -300,7 +305,7 @@ export const waitForCommit = (
   label: string,
   message: (error: unknown) => string = errorMessage
 ): Promise<void> =>
-  waitFor(commit, { phase: 'waiting' }, error => {
+  waitFor(commit, { phase: 'waiting', failed: [] }, error => {
     console.log(error)
     toast.error(`${label} didn't save: ${message(error)}`, {
       position: 'bottom-center',
@@ -311,7 +316,7 @@ export const waitForCommit = (
 // import passes one SyncWrite per batch, each with its own journal entry. A
 // late refusal shows the failed chip with Retry instead of a toast.
 export const saveWrites = (writes: SyncWrite[], opts: SaveOptions) => {
-  const ctx: SaveContext = { phase: 'waiting' }
+  const ctx: SaveContext = { phase: 'waiting', failed: [] }
   return waitFor(
     Promise.all(writes.map(write => track(write, opts, ctx))),
     ctx,

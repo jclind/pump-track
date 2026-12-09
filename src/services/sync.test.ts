@@ -150,6 +150,27 @@ describe('sync status', () => {
     expect(getSyncSnapshot().state).toBe('saved')
   })
 
+  it('Retry after a failed multi-batch import reruns every refused batch', async () => {
+    setOnline(false)
+    const batches = [deferred(), deferred(), deferred()]
+    const starts = batches.map(d =>
+      vi.fn().mockReturnValueOnce(d.promise).mockResolvedValueOnce(undefined)
+    )
+    await saveWrites(
+      starts.map(start => ({ start })),
+      { label: 'Import' }
+    )
+    batches[0].resolve()
+    batches[1].reject(new Error('nope'))
+    batches[2].reject(new Error('nope'))
+    await flush()
+    expect(getSyncSnapshot().state).toBe('failed')
+    retryFailed()
+    await flush()
+    expect(starts.map(start => start.mock.calls.length)).toEqual([1, 2, 2])
+    expect(getSyncSnapshot().state).toBe('saved')
+  })
+
   it('Dismiss clears the failed chip without a retry', async () => {
     setOnline(false)
     const d = deferred()
