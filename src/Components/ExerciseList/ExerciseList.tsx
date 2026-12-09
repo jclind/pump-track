@@ -132,6 +132,10 @@ const ExerciseInputs = ({
     }
   }
 
+  // Worked out per render, since exerciseName lags one render behind the text.
+  const isNameless =
+    !!exerciseStr.trim() && !parseExercise(exerciseStr).name
+
   return (
     <div className='exercise-container'>
       <FormInput
@@ -175,7 +179,7 @@ const ExerciseInputs = ({
             />
           )}
         </div>
-      ) : exerciseStr.trim() && !exerciseName ? (
+      ) : isNameless ? (
         <NotInHistory />
       ) : null}
     </div>
