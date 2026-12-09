@@ -107,6 +107,7 @@ vi.mock('firebase/firestore', () => {
 import {
   FRIEND_CHANGED,
   OFFLINE,
+  SAVE_FAILED,
   acceptFriendRequest,
   addFriend,
   cancelFriendRequest,
@@ -248,7 +249,7 @@ describe('delete of a gone pair', () => {
     push([])
     h.serverPairs.add(pairOf('me', 'uid-sam'))
     h.failNext = { op: 'delete', error: coded('permission-denied') }
-    await expect(removeFriend('uid-sam')).rejects.toThrow(FRIEND_CHANGED)
+    await expect(removeFriend('uid-sam')).rejects.toThrow(SAVE_FAILED)
   })
 
   it('counts as done when refused and the server has no pair', async () => {
@@ -264,7 +265,7 @@ describe('delete of a gone pair', () => {
     h.failNext = { op: 'delete', error: coded('permission-denied') }
     const removing = removeFriend('uid-sam')
     h.failNext = { op: 'serverGet', error: coded('unavailable') }
-    await expect(removing).rejects.toThrow(FRIEND_CHANGED)
+    await expect(removing).rejects.toThrow(SAVE_FAILED)
   })
 })
 

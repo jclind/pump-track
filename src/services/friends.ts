@@ -37,6 +37,7 @@ const NOT_SIGNED_IN = 'You need to be signed in to do that.'
 const USER_NOT_FOUND = "Couldn't find that user."
 export const FRIEND_CHANGED = 'That request changed on another device.'
 export const OFFLINE = "You're offline. This will save when you're back."
+export const SAVE_FAILED = "Couldn't save that change. Try again later."
 
 export type Friendship = {
   pairId: string
@@ -327,17 +328,18 @@ const uidOf = async (username: string) => {
 const write = async (
   label: string,
   write: SyncWrite,
-  ignoreError?: (error: unknown) => boolean | Promise<boolean>
+  ignoreError?: (error: unknown) => boolean | Promise<boolean>,
+  message: (error: unknown) => string = friendErrorMessage
 ) => {
   try {
     await saveWrites([write], {
       label,
-      message: friendErrorMessage,
+      message,
       ignoreError,
     })
   } catch (error) {
     console.log(error)
-    throw new Error(friendErrorMessage(error), { cause: error })
+    throw new Error(message(error), { cause: error })
   }
 }
 
@@ -415,7 +417,14 @@ export const deleteFriendship = async (friendUID: string) => {
       start: () => deleteDoc(ref),
       journal: { writeId: newWriteId(), path: ref.path, kind: 'delete' },
     },
-    gone
+    gone,
+    // A refusal that gets here means the server still has the pair, or the
+    // read failed. Nothing changed on another device, so FRIEND_CHANGED
+    // would be false.
+    error =>
+      errorCode(error) === 'permission-denied'
+        ? SAVE_FAILED
+        : friendErrorMessage(error)
   )
 }
 export const removeFriend = (friendUID: string) => deleteFriendship(friendUID)
