@@ -55,8 +55,10 @@ before(async () => {
     await getAuth().createUser({ uid, email: `${uid}@example.com`, password: PASSWORD })
     await db.doc(`userProfileData/${uid}`).set({ username: `${uid}name`, displayName: uid })
   }
-  await db.doc(`userProfileData/${A}/friends/${B}`).set({ uid: B })
-  await db.doc(`userProfileData/${B}/friends/${A}`).set({ uid: A })
+  // getFriendshipStatus reads the pair doc in the friendships collection.
+  await db.doc(`friendships/${A}_${B}`).set({
+    users: [A, B], requester: A, recipient: B, status: 'accepted', createdAt: new Date(),
+  })
 })
 
 test('admin writes a doc and reads it back', async () => {
