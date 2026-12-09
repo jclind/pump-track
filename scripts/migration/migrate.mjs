@@ -2,7 +2,7 @@
 //
 //   node scripts/migration/migrate.mjs --dry-run | --apply [--stop-after N]
 //   node scripts/migration/migrate.mjs --verify [--counts <file> --allow-drop N]
-//   node scripts/migration/migrate.mjs --reverse | --reverse-dry-run
+//   node scripts/migration/migrate.mjs --reverse | --reverse-dry-run [--stop-after N]
 //   node scripts/migration/migrate.mjs --recount-profiles [--uid U] [--totals-only]
 //   node scripts/migration/migrate.mjs --recount-titles [--uid U]
 //
@@ -19,7 +19,7 @@ const mode = picked[0]
 const stopAfter = option('--stop-after')
 if (stopAfter !== undefined) {
   if (isProd) die('--stop-after is for tests and is refused with --prod')
-  if (mode !== '--apply') die('--stop-after only works with --apply')
+  if (mode !== '--apply' && mode !== '--reverse') die('--stop-after only works with --apply or --reverse')
   if (!/^\d+$/.test(stopAfter)) die('--stop-after needs a whole number')
 }
 const onlyUid = option('--uid')
@@ -414,15 +414,20 @@ if (mode === '--reverse' || mode === '--reverse-dry-run') {
     if (state.profiles.get(uid).numFriends !== n) profileWrites.push({ op: 'update', ref: db.doc(`userProfileData/${uid}`), data: { numFriends: n } })
   }
   if (profileWrites.length) kinds['numFriends'] = profileWrites.length
-  // Markers go last, so a reverse that stops early can run again.
+  // migrationState goes after the old docs and numFriends and before the
+  // markers. A reverse that stops before it reruns from every pair doc. One
+  // that stops after it reruns from the markers left, so an as-migrated pair
+  // whose marker is already gone isn't read as a pair created after cutover.
   const markerWrites = [...state.markers.keys()].map(id => ({ op: 'delete', ref: db.doc(`friendshipMigrations/${id}`) }))
   if (markerWrites.length) kinds['delete marker'] = markerWrites.length
   const total = writes.length + profileWrites.length + markerWrites.length
   console.log(`${mode}: ${total} writes besides migrationState`, kinds)
   print()
   if (!dry) {
-    for (const group of [writes, profileWrites, markerWrites]) await commitUnits(group.map(w => [w]))
-    await db.doc(STATE).set({ lastRun: 'reverse', at: Timestamp.now() })
+    const stateWrite = { op: 'set', ref: db.doc(STATE), data: { lastRun: 'reverse', at: Timestamp.now() } }
+    const units = [...writes, ...profileWrites, stateWrite, ...markerWrites].map(w => [w])
+    const done = await commitUnits(units, stopAfter === undefined ? Infinity : Number(stopAfter))
+    if (done < units.length) console.log(`stopped after ${done} of ${units.length} writes (--stop-after)`)
   }
   process.exit(0)
 }

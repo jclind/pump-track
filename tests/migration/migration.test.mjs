@@ -110,6 +110,23 @@ test('rollback after a half-finished migration restores the old model exactly', 
   assert.equal((await db.collection('friendshipMigrations').get()).size, 0)
 })
 
+// Old relation docs only, keyed by path (profiles change on --apply).
+const relationDocs = async () => Object.fromEntries(Object.entries(await snapshotOld()).filter(([path]) => path.split('/').length > 2))
+
+test('a reverse that stops during marker deletes reruns to the old model exactly', async () => {
+  const before = await relationDocs()
+  ok(migrate('--apply'))
+  const markers = (await db.collection('friendshipMigrations').get()).size
+  // No pair changed, so the reverse writes migrationState, then the markers.
+  // Stop after the state and one marker delete.
+  assert.match(ok(migrate('--reverse', '--stop-after', '2')), new RegExp(`stopped after 2 of ${markers + 1} writes`))
+  assert.equal((await db.doc('migrationState/friendships').get()).data().lastRun, 'reverse')
+  assert.equal((await db.collection('friendshipMigrations').get()).size, markers - 1)
+  ok(migrate('--reverse'))
+  assert.deepEqual(await relationDocs(), before)
+  assert.equal((await db.collection('friendshipMigrations').get()).size, 0)
+})
+
 test('forward run after a rollback rebuilds pairs changed during the rollback', async () => {
   ok(migrate('--apply'))
   // A live pair created and accepted after cutover.

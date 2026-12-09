@@ -22,7 +22,7 @@ Reports name pairs and profiles by an 8-character hash, never by uid.
 - Every script runs against the Firestore emulator unless you pass `--prod`. Without `--prod` it needs `FIRESTORE_EMULATOR_HOST` and a `demo-` project.
 - `--prod` refuses to run while `FIRESTORE_EMULATOR_HOST` is set. It signs in with application-default credentials (`gcloud auth application-default login`) and uses the default project in `.firebaserc`, or `--project <id>`.
 - A `--prod` run that writes (`--apply`, `--reverse`, the recounts, `restore.mjs`) also needs `--backup <dir>`: a `backup.mjs --prod` folder for the same project, under 6 hours old. Dry runs, `--verify`, and `backup.mjs` don't.
-- `--stop-after N` (tests only) commits the first N pairs and stops. It's refused with `--prod`.
+- `--stop-after N` (tests only) commits the first N pairs of `--apply`, or the first N writes of `--reverse`, and stops. It's refused with `--prod`.
 - Keep backup folders outside every repo. They hold user data.
 
 ## Rehearsal (cutover step 2)
