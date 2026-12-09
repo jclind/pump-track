@@ -222,6 +222,26 @@ test('event older than 2 h dropped with a log line', async () => {
   assert.deepEqual([(await profile('t-s')).totalWorkouts, (await profile('t-s')).totalExercises], [0, 0])
 })
 
+test('event with a missing or unparseable time is dropped as stale with a log line', async () => {
+  const lines = []
+  const write = process.stderr.write
+  process.stderr.write = chunk => { lines.push(String(chunk)); return true }
+  let results
+  try {
+    results = [
+      fns.isStaleEvent({ id: 'no-time' }),
+      fns.isStaleEvent({ id: 'bad-time', time: 'not a date' }),
+      fns.isStaleEvent({ id: 'fresh', time: new Date().toISOString() }),
+    ]
+  } finally {
+    process.stderr.write = write
+  }
+  assert.deepEqual(results, [true, true, false])
+  const logged = lines.filter(l => l.includes('dropped event with no usable time')).map(l => JSON.parse(l))
+  assert.deepEqual(logged.map(l => l.id), ['no-time', 'bad-time'])
+  assert.equal(logged[0].severity, 'ERROR')
+})
+
 // Same shape as tracker.ts importWorkouts + commitInChunks: workout doc, then
 // its exercise docs, 450 writes per batch, batches committed in order.
 const importLike = async (uid, nWorkouts, perWorkout, pauseMs = 0, splitOnWorkout = false) => {

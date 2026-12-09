@@ -30,9 +30,14 @@ const db = (): Firestore => getFirestore()
 type EventInfo = { id: string; time: string }
 
 // True when the event is older than MAX_EVENT_AGE_MS. v2 CloudEvents carry
-// the time in `event.time`. `event.timestamp` is the 1st gen field.
+// the time in `event.time`. `event.timestamp` is the 1st gen field. A missing
+// or unparseable time counts as stale, so the cutoff can't fail open.
 export const isStaleEvent = (event: EventInfo, now = Date.now()) => {
   const ageMs = now - Date.parse(event.time)
+  if (!Number.isFinite(ageMs)) {
+    logger.error('dropped event with no usable time', { id: event.id, time: event.time })
+    return true
+  }
   if (ageMs > MAX_EVENT_AGE_MS) {
     logger.error('dropped stale event', { id: event.id, ageMs })
     return true
