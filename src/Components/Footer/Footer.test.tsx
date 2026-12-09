@@ -67,3 +67,14 @@ describe('Footer import', () => {
     expect(sent.map((w: { name: string }) => w.name)).toEqual(['push', 'pull'])
   })
 })
+
+describe('Footer build info', () => {
+  it('shows version and short commit', () => {
+    render(<Footer setWorkoutList={() => {}} />)
+    const line = document.querySelector('.version')?.textContent ?? ''
+    expect(line).toMatch(/^version \d+\.\d+\.\d+/)
+    // vite.config.ts defines the commit from COMMIT_REF or git, cut to 7.
+    expect(__BUILD_COMMIT__).toMatch(/^[0-9a-f]{7}$/)
+    expect(line).toContain(`build ${__BUILD_COMMIT__}`)
+  })
+})
