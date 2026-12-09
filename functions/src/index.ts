@@ -12,3 +12,4 @@ export {
 } from './relations'
 export type { UserProfileDataType, CombinedFriendsData } from './relations'
 export * from './callables'
+export * from './triggers'
