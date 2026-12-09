@@ -1,20 +1,20 @@
 import {
   DocumentData,
   DocumentReference,
+  FieldValue,
   QueryDocumentSnapshot,
+  WriteBatch,
   collection,
-  deleteDoc,
   doc,
   getCountFromServer,
   getDoc,
   getDocs,
+  increment,
   limit,
   orderBy,
   query,
-  runTransaction,
   setDoc,
   startAfter,
-  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore'
@@ -25,21 +25,28 @@ import {
   ExercisesServerDataType,
   WorkoutDataType,
 } from '../types'
-import { auth, db, firebaseFunctions } from './firestore'
+import { auth, db } from './firestore'
 import { v4 as uuidv4 } from 'uuid'
 import { parseExercise } from '../util/parseExercise'
 import { getTitleAndDate } from '../util/getTitleAndDate'
 import { updateUserActivity } from './auth'
 import toast from 'react-hot-toast'
-import { httpsCallable } from 'firebase/functions'
 import { calculateMaxWeight } from '../util/calculateMaxWeight'
 import { errorMessage } from '../util/errorMessage'
 
 // Firestore allows 500 writes per batch.
-const WRITES_PER_BATCH = 450
+export const WRITES_PER_BATCH = 450
 
 // Enough for a year of daily entries, with room for two a day.
 const CHART_RESULTS_LIMIT = 750
+
+// How long a save waits for the server before it counts the local copy as
+// enough. A refusal inside this time throws, so the caller can undo its
+// screen. Offline, a save doesn't wait at all.
+export const SERVER_WAIT_MS = 3000
+
+// How long a list waits for its total count once its page has loaded.
+const COUNT_WAIT_MS = 2000
 
 const showError = (error: unknown) => {
   console.log(error)
@@ -48,29 +55,144 @@ const showError = (error: unknown) => {
 
 const normalizeTitle = (title: string) => title.toLowerCase().trim()
 
-// Title counts and profile totals are updated after the workout itself is
-// saved. If that follow-up fails, the save still happened, so log it and
-// don't report the whole action as failed.
-const afterSave = async (followUp: () => Promise<void>) => {
+// Goes on every workout doc this client writes, so the sync journal (PR 12)
+// can tell whether a write queued before a reload reached the server.
+const newWriteId = () => uuidv4()
+
+const isOffline = () =>
+  typeof navigator !== 'undefined' && navigator.onLine === false
+
+// Offline, commit() stays open until the device reconnects, though the cache
+// already shows the write. Waiting on it would leave a spinner up for as long
+// as the device is offline. This waits at most SERVER_WAIT_MS, and not at all
+// offline. A refusal inside the wait throws to the caller. A later one shows
+// a toast, since the caller has moved on.
+export const waitForCommit = async (
+  commit: Promise<unknown>,
+  label: string
+): Promise<void> => {
+  let callerGone = false
+  const watched = commit.then(
+    () => 'done' as const,
+    (error: unknown) => {
+      if (!callerGone) throw error
+      console.log(error)
+      toast.error(`${label} didn't save: ${errorMessage(error)}`, {
+        position: 'bottom-center',
+      })
+      return 'done' as const
+    }
+  )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = isOffline()
+    ? Promise.resolve('timeout' as const)
+    : new Promise<'timeout'>(resolve => {
+        timer = setTimeout(() => resolve('timeout'), SERVER_WAIT_MS)
+      })
   try {
-    await followUp()
-  } catch (error) {
-    console.log(error)
+    await Promise.race([watched, timeout])
+  } finally {
+    callerGone = true
+    clearTimeout(timer)
   }
+}
+
+// Title count changes, summed per title first: an object can hold a key once,
+// so two bench lines as {bench: increment(1)} would count 1. A title whose
+// sum is 0 is left out. Counts that reach 0 stay in the map; the reader hides
+// them.
+type TitleChanges = Record<string, number>
+const addTitles = (
+  changes: TitleChanges,
+  titles: (string | null | undefined)[],
+  by: 1 | -1
+) => {
+  titles.forEach(title => {
+    const name = title ? normalizeTitle(title) : ''
+    if (name) changes[name] = (changes[name] || 0) + by
+  })
+  return changes
+}
+const toIncrements = (changes: TitleChanges) => {
+  const out: Record<string, FieldValue> = {}
+  Object.entries(changes).forEach(([title, n]) => {
+    if (n !== 0) out[title] = increment(n)
+  })
+  return out
+}
+
+// One set with merge on usersData/{uid}. Never updateDoc with
+// 'workoutTitles.' + title: a title like "db. press" would split on the dot.
+// Returns the number of writes it added (0 or 1).
+const addTitlesWrite = (
+  batch: WriteBatch,
+  userDataRef: DocumentReference,
+  workoutTitles: TitleChanges,
+  exerciseTitles: TitleChanges
+) => {
+  const data: Record<string, Record<string, FieldValue>> = {}
+  const w = toIncrements(workoutTitles)
+  const e = toIncrements(exerciseTitles)
+  if (Object.keys(w).length) data.workoutTitles = w
+  if (Object.keys(e).length) data.exerciseTitles = e
+  if (Object.keys(data).length === 0) return 0
+  batch.set(userDataRef, data, { merge: true })
+  return 1
 }
 
 // A write with no data is a delete.
 type PendingWrite = { ref: DocumentReference; data?: DocumentData }
 
-const commitInChunks = async (writes: PendingWrite[]) => {
-  for (let i = 0; i < writes.length; i += WRITES_PER_BATCH) {
-    const batch = writeBatch(db)
-    writes.slice(i, i + WRITES_PER_BATCH).forEach(({ ref, data }) => {
-      if (data) batch.set(ref, data)
-      else batch.delete(ref)
-    })
-    await batch.commit()
+// One workout with its exercise docs and the title changes they make. A group
+// never spans two batches.
+type WorkoutGroup = {
+  writes: PendingWrite[]
+  workoutTitles: TitleChanges
+  exerciseTitles: TitleChanges
+}
+
+// Packs groups into batches of at most WRITES_PER_BATCH writes, splitting
+// only between workouts, and starts every commit at once. Each batch carries
+// its own title changes, so a batch that fails leaves the counts matching the
+// workouts that did save. Starting the commits together means an offline
+// import queues every batch instead of waiting on the first.
+const commitGroups = (
+  userDataRef: DocumentReference,
+  groups: WorkoutGroup[]
+): Promise<void>[] => {
+  const commits: Promise<void>[] = []
+  let batch: WriteBatch | null = null
+  let size = 0
+  let workoutTitles: TitleChanges = {}
+  let exerciseTitles: TitleChanges = {}
+  const flush = () => {
+    if (!batch) return
+    addTitlesWrite(batch, userDataRef, workoutTitles, exerciseTitles)
+    commits.push(batch.commit())
+    batch = null
+    size = 0
+    workoutTitles = {}
+    exerciseTitles = {}
   }
+  groups.forEach(group => {
+    // +1 leaves room for the titles write.
+    if (batch && size + group.writes.length + 1 > WRITES_PER_BATCH) flush()
+    if (!batch) batch = writeBatch(db)
+    const b: WriteBatch = batch
+    group.writes.forEach(({ ref, data }) => {
+      if (data) b.set(ref, data)
+      else b.delete(ref)
+    })
+    size += group.writes.length
+    Object.entries(group.workoutTitles).forEach(([t, n]) => {
+      workoutTitles[t] = (workoutTitles[t] || 0) + n
+    })
+    Object.entries(group.exerciseTitles).forEach(([t, n]) => {
+      exerciseTitles[t] = (exerciseTitles[t] || 0) + n
+    })
+  })
+  flush()
+  return commits
 }
 
 // One exercises doc per named exercise. Nameless ones, like a line with only
@@ -102,6 +224,32 @@ const exerciseDocWrites = (
   return { writes, titles }
 }
 
+const workoutGroup = (
+  userDataRef: DocumentReference,
+  workoutData: WorkoutDataType,
+  writeId: string
+): WorkoutGroup => {
+  const { writes, titles } = exerciseDocWrites(
+    userDataRef,
+    workoutData.exercises,
+    workoutData.id,
+    workoutData.date!
+  )
+  return {
+    writes: [
+      {
+        ref: doc(userDataRef, 'workouts', workoutData.id),
+        data: { ...workoutData, writeId },
+      },
+      ...writes,
+    ],
+    workoutTitles: addTitles({}, [workoutData.name], 1),
+    exerciseTitles: addTitles({}, titles, 1),
+  }
+}
+
+// Profile totals come from triggers on the workout and exercise docs, so no
+// save here calls a function.
 export const addWorkout = async (
   name: string,
   exercises: {
@@ -121,7 +269,6 @@ export const addWorkout = async (
       const workoutDate = date || new Date().getTime()
 
       const userDataRef = doc(db, 'usersData', uid)
-      const workoutDocRef = doc(userDataRef, 'workouts', workoutID)
 
       const workoutData: WorkoutDataType = {
         name: workoutTitle,
@@ -130,22 +277,11 @@ export const addWorkout = async (
         id: workoutID,
       }
 
-      const { writes, titles } = exerciseDocWrites(
-        userDataRef,
-        parsedExercises,
-        workoutID,
-        workoutDate
-      )
-      await commitInChunks([
-        { ref: workoutDocRef, data: { ...workoutData } },
-        ...writes,
+      const commits = commitGroups(userDataRef, [
+        workoutGroup(userDataRef, workoutData, newWriteId()),
       ])
-      await afterSave(async () => {
-        await updateUniqueTitles('workoutTitles', workoutTitle)
-        await updateUniqueTitles('exerciseTitles', titles)
-        await updateTotalWorkoutsAndExercises(1, titles.length)
-        await updateUserActivity()
-      })
+      await waitForCommit(Promise.all(commits), 'Workout')
+      updateUserActivity().catch((error: unknown) => console.log(error))
 
       return workoutData
     } catch (error) {
@@ -169,47 +305,24 @@ export const importWorkouts = async (
   // A workout typed without a date gets the same time on its workout doc
   // and its exercises docs.
   const now = Date.now()
+  // One id for the whole import. The journal checks it on the first workout.
+  const writeId = newWriteId()
 
-  const writes: PendingWrite[] = []
-  const workoutTitles: string[] = []
-  const exerciseTitles: string[] = []
-
-  const imported = titled.map(workout => {
-    const workoutData: WorkoutDataType = {
-      ...workout,
-      name: normalizeTitle(workout.name),
-      date: workout.date ?? now,
-    }
-    writes.push({
-      ref: doc(userDataRef, 'workouts', workoutData.id),
-      data: workoutData,
-    })
-    workoutTitles.push(workoutData.name)
-
-    const exerciseWrites = exerciseDocWrites(
-      userDataRef,
-      workoutData.exercises,
-      workoutData.id,
-      workoutData.date!
-    )
-    writes.push(...exerciseWrites.writes)
-    exerciseTitles.push(...exerciseWrites.titles)
-    return workoutData
-  })
-
-  await commitInChunks(writes)
-  await afterSave(async () => {
-    await updateUniqueTitles('workoutTitles', workoutTitles)
-    await updateUniqueTitles('exerciseTitles', exerciseTitles)
-    await updateTotalWorkoutsAndExercises(
-      imported.length,
-      exerciseTitles.length
-    )
-  })
+  const imported = titled.map(workout => ({
+    ...workout,
+    name: normalizeTitle(workout.name),
+    date: workout.date ?? now,
+  }))
+  const commits = commitGroups(
+    userDataRef,
+    imported.map(workoutData => workoutGroup(userDataRef, workoutData, writeId))
+  )
+  await waitForCommit(Promise.all(commits), 'Import')
   return imported
 }
 
 // Throws on failure, so the caller doesn't report a delete that didn't happen.
+// The reads come from the cache when the device is offline.
 export const deleteWorkout = async (workoutID: string) => {
   const uid = auth?.currentUser?.uid
   if (!uid) throw new Error('Sign in to delete workouts')
@@ -219,30 +332,34 @@ export const deleteWorkout = async (workoutID: string) => {
   const exercisesRef = collection(userDataRef, 'exercises')
 
   const workoutSnapshot = await getDoc(workoutDocRef)
-  const workoutName = workoutSnapshot.exists()
-    ? (workoutSnapshot.data() as WorkoutDataType).name
+  const workout = workoutSnapshot.exists()
+    ? (workoutSnapshot.data() as WorkoutDataType)
     : null
 
+  // Exercise doc ids and names: the query finds every doc for this workout,
+  // and the workout doc covers any the cache doesn't hold yet.
+  const names = new Map<string, string>()
+  workout?.exercises?.forEach(exercise => {
+    const name = normalizeTitle(exercise.name || '')
+    if (name) names.set(exercise.id, name)
+  })
   const exercisesQuerySnapshot = await getDocs(
     query(exercisesRef, where('workoutID', '==', workoutID))
   )
-  const writes: PendingWrite[] = [{ ref: workoutDocRef }]
-  const exerciseTitles: string[] = []
   exercisesQuerySnapshot.forEach(exerciseDoc => {
-    writes.push({ ref: exerciseDoc.ref })
     const name = (exerciseDoc.data() as ExercisesServerDataType).name
-    if (name) exerciseTitles.push(name)
+    names.set(exerciseDoc.id, name ? normalizeTitle(name) : '')
   })
 
-  await commitInChunks(writes)
-  await afterSave(async () => {
-    await updateUniqueTitles('workoutTitles', null, workoutName)
-    await updateUniqueTitles('exerciseTitles', null, exerciseTitles)
-    await updateTotalWorkoutsAndExercises(
-      workoutSnapshot.exists() ? -1 : 0,
-      -exercisesQuerySnapshot.size
-    )
-  })
+  const group: WorkoutGroup = {
+    writes: [
+      { ref: workoutDocRef },
+      ...[...names.keys()].map(id => ({ ref: doc(exercisesRef, id) })),
+    ],
+    workoutTitles: addTitles({}, workout ? [workout.name] : [], -1),
+    exerciseTitles: addTitles({}, [...names.values()], -1),
+  }
+  await waitForCommit(Promise.all(commitGroups(userDataRef, [group])), 'Delete')
 }
 
 export const searchExercises = async (
@@ -301,6 +418,30 @@ export const getUniqueTitles = async (
   }
 }
 
+// A list's total comes from the server only, so it fails offline. The page
+// shows without it: null means "unknown", and the list falls back to
+// "more if this page was full".
+const countOrNull = (q: Parameters<typeof getCountFromServer>[0]) =>
+  getCountFromServer(q).then(
+    snapshot => snapshot.data().count as number | null,
+    (error: unknown) => {
+      console.log(error)
+      return null
+    }
+  )
+const waitForCount = async (count: Promise<number | null>) => {
+  if (isOffline()) return null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<null>(resolve => {
+    timer = setTimeout(() => resolve(null), COUNT_WAIT_MS)
+  })
+  try {
+    return await Promise.race([count, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export const queryAllSingleExercise = async (
   exerciseName: string,
   resultsPerPage = 10,
@@ -333,11 +474,11 @@ export const queryAllSingleExercise = async (
         exercisesRef,
         where('name', '==', exerciseName.toLowerCase())
       )
-      const totalResultsSnapshot = await getCountFromServer(countQuery)
-      const totalResults = totalResultsSnapshot.data().count
+      const count = countOrNull(countQuery)
 
       const results: ExercisesServerDataType[] = []
       const querySnapshot = await getDocs(q)
+      const totalResults = await waitForCount(count)
       const newLastDoc = querySnapshot.docs[querySnapshot.docs.length - 1]
       querySnapshot.forEach(doc => {
         results.push(doc.data() as ExercisesServerDataType)
@@ -431,10 +572,10 @@ export const getWorkouts = async (
         q = query(q, startAfter(lastDoc))
       }
 
-      const totalResultsSnapshot = await getCountFromServer(filtered)
-      const totalResults = totalResultsSnapshot.data().count
+      const count = countOrNull(filtered)
 
       const querySnapshot = await getDocs(q)
+      const totalResults = await waitForCount(count)
       const workouts: WorkoutDataType[] = []
       const newLastDoc = querySnapshot.docs[querySnapshot.docs.length - 1]
       querySnapshot.forEach(doc => {
@@ -489,39 +630,44 @@ export const getNumberOfTotalExercises = async (): Promise<
     }
   }
 }
-// The function accepts at most this much change per call.
-const MAX_TOTALS_CHANGE = 1000
+// How long an edit waits to read the exercise doc before it uses the
+// workout copy instead.
+const EXERCISE_READ_WAIT_MS = 2000
 
-export const updateTotalWorkoutsAndExercises = async (
-  numWorkouts: number,
-  numExercises: number
-) => {
-  const uid = auth?.currentUser?.uid
-  if (!uid) return
-  const cloudUpdateTotalWorkoutsAndExercises = httpsCallable(
-    firebaseFunctions,
-    'updateTotalWorkoutsAndExercises'
+// The exercise's current name, from its doc on the server. The caller's
+// workout copy may be stale against another device, so the doc wins. Offline,
+// on a read error, or after EXERCISE_READ_WAIT_MS, this returns null and the
+// caller uses its copy, so an edit never waits on the network.
+const readExerciseName = async (
+  ref: DocumentReference
+): Promise<string | null> => {
+  if (isOffline()) return null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<null>(resolve => {
+    timer = setTimeout(() => resolve(null), EXERCISE_READ_WAIT_MS)
+  })
+  const read = getDoc(ref).then(
+    snapshot => {
+      if (snapshot.metadata?.fromCache) return null
+      if (!snapshot.exists()) return ''
+      const name = (snapshot.data() as ExercisesServerDataType).name
+      return normalizeTitle(name || '')
+    },
+    () => null
   )
-  const step = (n: number) =>
-    Math.max(-MAX_TOTALS_CHANGE, Math.min(MAX_TOTALS_CHANGE, n))
-  // A big import can change the totals by more than one call takes.
-  let workoutsLeft = Math.trunc(numWorkouts) || 0
-  let exercisesLeft = Math.trunc(numExercises) || 0
-  while (workoutsLeft !== 0 || exercisesLeft !== 0) {
-    const workouts = step(workoutsLeft)
-    const exercises = step(exercisesLeft)
-    await cloudUpdateTotalWorkoutsAndExercises({
-      uid,
-      numWorkouts: workouts,
-      numExercises: exercises,
-    })
-    workoutsLeft -= workouts
-    exercisesLeft -= exercises
+  try {
+    return await Promise.race([read, timeout])
+  } finally {
+    clearTimeout(timer)
   }
 }
 
-// Saves one edited exercise of a past workout. Throws on failure, so the
-// caller can put the old text back.
+// Saves one edited exercise of a past workout: the workout doc, the exercise
+// doc, and the title change go in one batch, so they can't land apart.
+// Throws on failure, so the caller can put the old text back.
+// The old name comes from the exercise doc when it can be read in time, and
+// from the caller's workout copy otherwise. The doc exists only if the old
+// text had a name, as exerciseDocWrites writes it.
 export const updateExercise = async (
   workout: WorkoutDataType,
   updatedExerciseData: ExerciseDataType
@@ -535,52 +681,40 @@ export const updateExercise = async (
   const exerciseDocRef = doc(userDataRef, 'exercises', exerciseID)
 
   const index = workout.exercises.findIndex(ex => ex.id === exerciseID)
+  const previous = index >= 0 ? workout.exercises[index] : null
+  const copyName = previous ? normalizeTitle(previous.name || '') : ''
+  const oldName = (await readExerciseName(exerciseDocRef)) ?? copyName
   const updatedExerciseList = workout.exercises.map(ex =>
     ex.id === exerciseID ? updatedExerciseData : ex
   )
-
-  await updateDoc(workoutDocRef, {
-    exercises: updatedExerciseList,
-  })
-
-  // The exercises doc exists only if the old text had a name, and its name
-  // is the one counted in exerciseTitles.
   const name = normalizeTitle(updatedExerciseData.name)
-  const existing = await getDoc(exerciseDocRef)
-  const oldName = existing.exists()
-    ? (existing.data() as ExercisesServerDataType).name || null
-    : null
-  const maxWeight = calculateMaxWeight(updatedExerciseData.weights)
 
-  if (!name) {
-    if (existing.exists()) {
-      await deleteDoc(exerciseDocRef)
-      await afterSave(() => updateTotalWorkoutsAndExercises(0, -1))
-    }
-  } else if (existing.exists()) {
-    await updateDoc(exerciseDocRef, {
-      name,
-      weights: updatedExerciseData.weights,
-      originalString: updatedExerciseData.originalString,
-      maxWeight,
-    })
-  } else {
-    await setDoc(exerciseDocRef, {
+  const batch = writeBatch(db)
+  batch.update(workoutDocRef, {
+    exercises: updatedExerciseList,
+    writeId: newWriteId(),
+  })
+  if (name) {
+    batch.set(exerciseDocRef, {
       ...updatedExerciseData,
       name,
       workoutID: workout.id,
       workoutDate: workout.date ?? Date.now(),
       index,
-      maxWeight,
+      maxWeight: calculateMaxWeight(updatedExerciseData.weights),
     })
-    await afterSave(() => updateTotalWorkoutsAndExercises(0, 1))
+  } else if (oldName) {
+    batch.delete(exerciseDocRef)
   }
-
-  if (name !== (oldName ?? '')) {
-    await afterSave(() =>
-      updateUniqueTitles('exerciseTitles', name || null, oldName)
+  if (name !== oldName) {
+    addTitlesWrite(
+      batch,
+      userDataRef,
+      {},
+      addTitles(addTitles({}, [name], 1), [oldName], -1)
     )
   }
+  await waitForCommit(batch.commit(), 'Edit')
   return updatedExerciseList
 }
 
@@ -598,13 +732,18 @@ export const updateWorkout = async (
   const data = { ...updatedData }
   if (data.name !== undefined) data.name = normalizeTitle(data.name)
 
-  await updateDoc(workoutDocRef, data)
-  if (data.name && data.name !== normalizeTitle(currWorkoutData.name)) {
-    const newName = data.name
-    await afterSave(() =>
-      updateUniqueTitles('workoutTitles', newName, currWorkoutData.name)
+  const batch = writeBatch(db)
+  batch.update(workoutDocRef, { ...data, writeId: newWriteId() })
+  const oldName = normalizeTitle(currWorkoutData.name)
+  if (data.name && data.name !== oldName) {
+    addTitlesWrite(
+      batch,
+      userDataRef,
+      addTitles(addTitles({}, [data.name], 1), [oldName], -1),
+      {}
     )
   }
+  await waitForCommit(batch.commit(), 'Title')
 }
 
 export const getCurrentWorkoutData = async () => {
@@ -622,6 +761,8 @@ export const getCurrentWorkoutData = async () => {
   }
 }
 
+// The draft form autosaves here. waitForCommit keeps an offline save from
+// holding up the form reset after "Add workout".
 export const updateCurrentWorkout = async (
   workoutTitle: string,
   exercises: { id: string; text: string }[]
@@ -633,62 +774,16 @@ export const updateCurrentWorkout = async (
 
       const currWorkoutData = { workoutTitle, exercises }
 
-      await setDoc(
-        userDataRef,
-        { currentWorkout: currWorkoutData },
-        { merge: true }
+      await waitForCommit(
+        setDoc(
+          userDataRef,
+          { currentWorkout: currWorkoutData },
+          { merge: true }
+        ),
+        'Draft'
       )
     } catch (error) {
       showError(error)
     }
   }
-}
-
-const toTitleList = (titles: string | string[] | null) => {
-  if (!titles) return []
-  const list = typeof titles === 'string' ? [titles] : titles
-  return list.map(normalizeTitle).filter(Boolean)
-}
-
-// Adds and removes counts in usersData/{uid}.workoutTitles or exerciseTitles.
-// A transaction, so two saves at once can't overwrite each other's counts,
-// and set() when the doc doesn't exist yet, as for a brand new user.
-// Throws on failure.
-export const updateUniqueTitles = async (
-  field: 'workoutTitles' | 'exerciseTitles',
-  addedTitles: string | string[] | null,
-  removedTitles: string | string[] | null = null
-) => {
-  const uid = auth?.currentUser?.uid
-  if (!uid) return
-  const added = toTitleList(addedTitles)
-  const removed = toTitleList(removedTitles)
-  if (added.length === 0 && removed.length === 0) return
-
-  const userDataRef = doc(db, 'usersData', uid)
-  await runTransaction(db, async transaction => {
-    const userDataDoc = await transaction.get(userDataRef)
-    const titles: { [key: string]: number } = {
-      ...(userDataDoc.data()?.[field] || {}),
-    }
-
-    added.forEach(title => {
-      titles[title] = (titles[title] || 0) + 1
-    })
-    removed.forEach(title => {
-      titles[title] = (titles[title] || 0) - 1
-    })
-
-    const filteredTitles: { [key: string]: number } = {}
-    for (const [key, value] of Object.entries(titles)) {
-      if (typeof value === 'number' && value > 0) {
-        filteredTitles[key] = value
-      }
-    }
-    if (userDataDoc.exists()) {
-      transaction.update(userDataRef, { [field]: filteredTitles })
-    } else {
-      transaction.set(userDataRef, { [field]: filteredTitles })
-    }
-  })
 }
