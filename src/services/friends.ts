@@ -25,6 +25,7 @@ import {
 import { onAuthStateChanged } from 'firebase/auth'
 import { getUIDFromUsername } from './auth'
 import { auth, db } from './firestore'
+import { SyncWrite, saveWrites } from './sync'
 import {
   CombinedFriendsData,
   FriendsStatusType,
@@ -82,10 +83,10 @@ const toMillis = (value: unknown) =>
   value instanceof Timestamp
     ? value.toMillis()
     : typeof (value as { toMillis?: () => number })?.toMillis === 'function'
-    ? (value as { toMillis: () => number }).toMillis()
-    : typeof value === 'number'
-    ? value
-    : Date.now()
+      ? (value as { toMillis: () => number }).toMillis()
+      : typeof value === 'number'
+        ? value
+        : Date.now()
 
 const toFriendship = (
   pairId: string,
@@ -306,9 +307,19 @@ const uidOf = async (username: string) => {
   return uid as string
 }
 
-const write = async (fn: () => Promise<void>) => {
+// Every friend write goes through saveWrites, so an offline button stops
+// spinning after the short wait and the status line tracks the write.
+const write = async (
+  label: string,
+  write: SyncWrite,
+  ignoreError?: (error: unknown) => boolean
+) => {
   try {
-    await fn()
+    await saveWrites([write], {
+      label,
+      message: friendErrorMessage,
+      ignoreError,
+    })
   } catch (error) {
     console.log(error)
     throw new Error(friendErrorMessage(error), { cause: error })
@@ -321,16 +332,20 @@ export const sendFriendRequestTo = async (friendUID: string) => {
   const uid = requireUid()
   if (friendUID === uid) throw new Error(USER_NOT_FOUND)
   const pairId = pairOf(uid, friendUID)
-  await write(() =>
-    setDoc(doc(db, 'friendships', pairId), {
-      users: pairId.split('_'),
-      requester: uid,
-      recipient: friendUID,
-      status: 'pending',
-      createdAt: serverTimestamp(),
-      writeId: newWriteId(),
-    })
-  )
+  const ref = doc(db, 'friendships', pairId)
+  const writeId = newWriteId()
+  await write('Friend request', {
+    start: () =>
+      setDoc(ref, {
+        users: pairId.split('_'),
+        requester: uid,
+        recipient: friendUID,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        writeId,
+      }),
+    journal: { writeId, path: ref.path, kind: 'set' },
+  })
 }
 export const addFriend = async (friendUsername: string) => {
   requireUid()
@@ -339,13 +354,17 @@ export const addFriend = async (friendUsername: string) => {
 
 export const acceptFriendRequestFrom = async (friendUID: string) => {
   const uid = requireUid()
-  await write(() =>
-    updateDoc(doc(db, 'friendships', pairOf(uid, friendUID)), {
-      status: 'accepted',
-      acceptedAt: serverTimestamp(),
-      writeId: newWriteId(),
-    })
-  )
+  const ref = doc(db, 'friendships', pairOf(uid, friendUID))
+  const writeId = newWriteId()
+  await write('Accept', {
+    start: () =>
+      updateDoc(ref, {
+        status: 'accepted',
+        acceptedAt: serverTimestamp(),
+        writeId,
+      }),
+    journal: { writeId, path: ref.path, kind: 'set' },
+  })
 }
 export const acceptFriendRequest = async (friendUsername: string) => {
   requireUid()
@@ -358,20 +377,24 @@ export const acceptFriendRequest = async (friendUsername: string) => {
 export const deleteFriendship = async (friendUID: string) => {
   const uid = requireUid()
   const pairId = pairOf(uid, friendUID)
-  try {
-    await deleteDoc(doc(db, 'friendships', pairId))
-  } catch (error) {
+  const ref = doc(db, 'friendships', pairId)
+  // Checked when the refusal arrives, even after the button moved on.
+  const gone = (error: unknown) => {
     const shown = [...state.friends, ...state.incoming, ...state.outgoing]
-    if (
+    return (
       errorCode(error) === 'permission-denied' &&
       state.uid === uid &&
       !shown.some(p => p.pairId === pairId)
-    ) {
-      return
-    }
-    console.log(error)
-    throw new Error(friendErrorMessage(error), { cause: error })
+    )
   }
+  await write(
+    'Remove',
+    {
+      start: () => deleteDoc(ref),
+      journal: { writeId: newWriteId(), path: ref.path, kind: 'delete' },
+    },
+    gone
+  )
 }
 export const removeFriend = (friendUID: string) => deleteFriendship(friendUID)
 export const removeOutgoingRequest = (friendUID: string) =>
