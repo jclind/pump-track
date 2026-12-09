@@ -37,3 +37,11 @@ jobs:
       - run: npm run build
       - run: npm --prefix functions run build
       - run: npm run test:run
+      # The Firebase emulators need Java.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm run test:rules
+      - run: npm run test:functions
+      - run: npm run test:migration
