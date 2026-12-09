@@ -9,6 +9,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDocFromServer,
   onSnapshot,
   query,
   serverTimestamp,
@@ -17,7 +18,7 @@ import {
   where,
 } from 'firebase/firestore'
 import { randomUUID } from 'node:crypto'
-import { A, B, setupEnv, seed } from './helpers.mjs'
+import { A, B, C, setupEnv, seed } from './helpers.mjs'
 
 let env
 before(async () => {
@@ -129,8 +130,8 @@ test('two users: decline and cancel both clear the pair for both', async () => {
   }
 })
 
-// The client counts the second refusal as done, because its listener no
-// longer shows the pair (deleteFriendship in src/services/friends.ts).
+// The client counts the second refusal as done only after a server read
+// shows the pair is gone (deleteFriendship in src/services/friends.ts).
 test('double-click remove: the second delete is refused and the pair is gone', async () => {
   const a = listen(A)
   try {
@@ -142,9 +143,19 @@ test('double-click remove: the second delete is refused and the pair is gone', a
     assert.equal(err.code, 'permission-denied')
     const s = await a.until(s => s.friends.length === 0, 'A after remove')
     assert.ok(![...s.friends, ...s.incoming, ...s.outgoing].includes(PAIR))
+    const snap = await assertSucceeds(getDocFromServer(doc(a.f, 'friendships', PAIR)))
+    assert.equal(snap.exists(), false)
   } finally {
     a.stop()
   }
+})
+
+test('a member may get a missing pair, and nobody else may', async () => {
+  const fa = env.authenticatedContext(A).firestore()
+  const fc = env.authenticatedContext(C).firestore()
+  const snap = await assertSucceeds(getDocFromServer(doc(fa, 'friendships', PAIR)))
+  assert.equal(snap.exists(), false)
+  await assertFails(getDocFromServer(doc(fc, 'friendships', PAIR)))
 })
 
 test('a request to someone who already has a pair with you is refused', async () => {
