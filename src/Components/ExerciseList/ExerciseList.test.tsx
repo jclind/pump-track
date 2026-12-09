@@ -64,3 +64,19 @@ describe('ExerciseList add workout', () => {
     expect(screen.getByRole('button', { name: 'Add Workout' })).toBeTruthy()
   })
 })
+
+describe('ExerciseList not in history', () => {
+  it('nameless exercise shows not in history', async () => {
+    render(<Harness />)
+    const input = await screen.findByDisplayValue('bench 100 5')
+    expect(screen.queryByText('not in history')).toBeNull()
+
+    fireEvent.change(input, { target: { value: '100 5' } })
+    expect(await screen.findByText('not in history')).toBeTruthy()
+
+    fireEvent.change(input, { target: { value: 'bench 100 5' } })
+    await waitFor(() =>
+      expect(screen.queryByText('not in history')).toBeNull()
+    )
+  })
+})

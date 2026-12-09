@@ -17,6 +17,7 @@ import ViewAllExercisesModal from '../ViewAllExercisesModal/ViewAllExercisesModa
 import { TailSpin } from 'react-loader-spinner'
 import { toast } from 'react-hot-toast'
 import { errorMessage } from '../../util/errorMessage'
+import NotInHistory from '../NotInHistory/NotInHistory'
 
 const idRefHash: { [x: string]: React.RefObject<HTMLInputElement | null> } = {}
 
@@ -131,6 +132,10 @@ const ExerciseInputs = ({
     }
   }
 
+  // Worked out per render, since exerciseName lags one render behind the text.
+  const isNameless =
+    !!exerciseStr.trim() && !parseExercise(exerciseStr).name
+
   return (
     <div className='exercise-container'>
       <FormInput
@@ -174,6 +179,8 @@ const ExerciseInputs = ({
             />
           )}
         </div>
+      ) : isNameless ? (
+        <NotInHistory />
       ) : null}
     </div>
   )

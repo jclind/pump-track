@@ -11,6 +11,7 @@ import {
 } from '../../services/tracker'
 import { formatDateToString } from '../../util/dateUtil'
 import { parseExercise } from '../../util/parseExercise'
+import NotInHistory from '../NotInHistory/NotInHistory'
 import { BsChevronCompactDown } from 'react-icons/bs'
 import ActionsDropdown from '../ActionsDropdown/ActionsDropdown'
 import { BsTrashFill } from 'react-icons/bs'
@@ -53,7 +54,7 @@ const ExerciseItem = ({
     }
   }
 
-  return (
+  const textarea = (
     <TextareaAutosize
       className={`exercise ${isFocused ? 'focused' : 'blurred'}`}
       aria-label='Exercise'
@@ -65,6 +66,14 @@ const ExerciseItem = ({
       ref={textareaRef}
       key={exercise.id}
     />
+  )
+  // A blank row saved with the workout has nothing to mark.
+  if (exercise.name || !exercise.originalString.trim()) return textarea
+  return (
+    <div className='exercise-item'>
+      {textarea}
+      <NotInHistory hidden={isFocused} />
+    </div>
   )
 }
 

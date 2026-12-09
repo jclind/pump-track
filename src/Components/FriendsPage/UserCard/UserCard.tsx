@@ -8,6 +8,7 @@ import {
   removeOutgoingRequest,
 } from '../../../services/friends'
 import { TailSpin } from 'react-loader-spinner'
+import Avatar from '../../Avatar/Avatar'
 import Skeleton from '@mui/material/Skeleton'
 import styles from '../../../_exports.module.scss'
 import { Link } from 'react-router-dom'
@@ -368,7 +369,11 @@ const UserCard = ({
             height={'100%'}
           />
         ) : (
-          <img src={user.photoUrl || undefined} alt={user.displayName} />
+          <Avatar
+            photoUrl={user.photoUrl}
+            displayName={user.displayName}
+            username={user.username}
+          />
         )}
       </div>
       <div className='user-info'>
