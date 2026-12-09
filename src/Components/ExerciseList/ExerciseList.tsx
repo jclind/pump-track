@@ -17,6 +17,7 @@ import ViewAllExercisesModal from '../ViewAllExercisesModal/ViewAllExercisesModa
 import { TailSpin } from 'react-loader-spinner'
 import { toast } from 'react-hot-toast'
 import { errorMessage } from '../../util/errorMessage'
+import NotInHistory from '../NotInHistory/NotInHistory'
 
 const idRefHash: { [x: string]: React.RefObject<HTMLInputElement | null> } = {}
 
@@ -174,6 +175,8 @@ const ExerciseInputs = ({
             />
           )}
         </div>
+      ) : exerciseStr.trim() && !exerciseName ? (
+        <NotInHistory />
       ) : null}
     </div>
   )
