@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["src"],
+  "include": ["src", "tests/sdk", "vitest.emulator.config.ts"],
   "exclude": [],
   "compilerOptions": {
     "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"]
