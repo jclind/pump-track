@@ -167,6 +167,8 @@ describe('WorkoutList not in history', () => {
           exercises: [
             parseExercise('bench 135 5', 'e1'),
             parseExercise('100 5', 'e2'),
+            // A blank row left in the form when the workout was saved.
+            parseExercise('', 'e3'),
           ],
         },
       ],

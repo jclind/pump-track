@@ -67,11 +67,12 @@ const ExerciseItem = ({
       key={exercise.id}
     />
   )
-  if (exercise.name) return textarea
+  // A blank row saved with the workout has nothing to mark.
+  if (exercise.name || !exercise.originalString.trim()) return textarea
   return (
     <div className='exercise-item'>
       {textarea}
-      {!isFocused && <NotInHistory />}
+      <NotInHistory hidden={isFocused} />
     </div>
   )
 }
