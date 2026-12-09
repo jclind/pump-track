@@ -153,6 +153,29 @@ test('forward run after a rollback rebuilds pairs changed during the rollback', 
   ok(migrate('--verify'))
 })
 
+test('a rebuild recreates a leftover pending pair that became accepted, never updates it', async () => {
+  ok(migrate('--apply'))
+  // After cutover u14 sends u13 a request.
+  const ref = db.doc(`friendships/${pair('u13', 'u14')}`)
+  await ref.set({ users: ['u13', 'u14'], requester: 'u14', recipient: 'u13', status: 'pending', createdAt: FieldValue.serverTimestamp() })
+  ok(migrate('--reverse'))
+  const leftover = await ref.get()
+  // During the rollback u13 accepts in the old app.
+  await db.doc('userProfileData/u13/incomingFriendRequests/u14').delete()
+  await db.doc('userProfileData/u14/outgoingFriendRequests/u13').delete()
+  await db.doc('userProfileData/u13/friends/u14').set({ friendUID: 'u14', friendUsername: 'u14name', date: Date.now() })
+  await db.doc('userProfileData/u14/friends/u13').set({ friendUID: 'u13', friendUsername: '', date: Date.now() })
+  ok(migrate('--apply'))
+  const after = await ref.get()
+  assert.equal(after.data().status, 'accepted')
+  // A new createTime means the doc went through a delete and a create. An
+  // update from pending to accepted would keep the old createTime and give
+  // onFriendshipWritten a pending-to-accepted change to email about.
+  assert.ok(after.createTime.toMillis() > leftover.createTime.toMillis(), 'the pair doc was updated in place')
+  assert.ok(after.createTime.isEqual(after.updateTime), 'the pair doc was written after its create')
+  ok(migrate('--verify'))
+})
+
 test('--verify passes after remove-then-request-again on a migrated pair', async () => {
   ok(migrate('--apply'))
   const ref = db.doc(`friendships/${pair('u01', 'u02')}`)

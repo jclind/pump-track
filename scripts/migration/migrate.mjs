@@ -220,6 +220,8 @@ if (mode === '--dry-run' || mode === '--apply') {
   // leftover, so the run rebuilds every pair from the old model.
   const rebuild = state.lastRun === 'reverse'
   const units = []
+  // Deletes that must commit before `units` start (see the rebuild below).
+  const firstUnits = []
   const finalPairs = new Map(state.pairs)
   let replaced = 0, deleted = 0
   const marker = p => ({ op: 'set', ref: db.doc(`friendshipMigrations/${p.id}`), data: { at: Timestamp.now(), status: p.status, requester: p.requester } })
@@ -243,6 +245,12 @@ if (mode === '--dry-run' || mode === '--apply') {
     }
     const u = [marker({ id, ...d })]
     if (!same(cur, d)) {
+      // A leftover doc whose status changes is deleted in an earlier batch
+      // and created again here. An update from pending to accepted would make
+      // onFriendshipWritten send a late "accepted" email, maybe to the wrong
+      // user, since the old model can't say who sent the request. A create
+      // sends no email.
+      if (rebuild && cur && cur.status !== d.status) firstUnits.push([{ op: 'delete', ref: db.doc(`friendships/${id}`) }])
       u.push({ op: 'set', ref: db.doc(`friendships/${id}`), data: d })
       finalPairs.set(id, d)
       if (cur) replaced++
@@ -257,15 +265,16 @@ if (mode === '--dry-run' || mode === '--apply') {
       deleted++
     }
   }
-  const pairWrites = units.reduce((n, u) => n + u.length, 0)
+  const pairWrites = [...firstUnits, ...units].reduce((n, u) => n + u.length, 0)
   console.log(`${mode}: ${state.profiles.size} profiles, ${state.old.length} old relation docs, ${desired.size} pairs`)
   if (rebuild) console.log(`rebuild after reverse: ${replaced} pair docs replaced, ${deleted} deleted`)
 
   if (apply) {
     const limit = stopAfter === undefined ? Infinity : Number(stopAfter)
-    const done = await commitUnits(units, limit)
-    if (done < units.length) {
-      console.log(`stopped after ${done} of ${units.length} pair batches (--stop-after)`)
+    let done = await commitUnits(firstUnits, limit)
+    if (done === firstUnits.length) done += await commitUnits(units, limit - done)
+    if (done < firstUnits.length + units.length) {
+      console.log(`stopped after ${done} of ${firstUnits.length + units.length} pair batches (--stop-after)`)
       print()
       process.exit(0)
     }
