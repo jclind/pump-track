@@ -286,31 +286,6 @@ const sendFriendEmail = async (
 
 // Friend cloud functions
 
-// addFriend and acceptFriendRequest send these emails now. Deployed clients
-// still call these two after each, so they stay as no-ops.
-export const sendFriendRequestEmail = functions.https.onCall(
-  async (_data, context) => {
-    requireAuth(context)
-    return null
-  }
-)
-export const sendFriendAcceptedEmail = functions.https.onCall(
-  async (_data, context) => {
-    requireAuth(context)
-    return null
-  }
-)
-
-export const getNumberOfFriends = functions.https.onCall(
-  async (data, context) => {
-    requireCaller(context, data?.uid)
-    const uid = requireUID(data.uid, 'uid')
-
-    const profile = await profileRef(uid).get()
-    return profile.data()?.numFriends || 0
-  }
-)
-
 const relationRefs = (currUID: string, friendUID: string) => [
   relationRef(currUID, FRIENDS, friendUID),
   relationRef(currUID, OUTGOING_FRIEND_REQUESTS, friendUID),
@@ -335,12 +310,6 @@ export const getFriendshipStatusFunc = async (
   statusFromSnapshots(
     await firestore.getAll(...relationRefs(currUID, friendUID))
   )
-
-export const checkIfFriends = functions.https.onCall(async (data, context) => {
-  const { currUID, friendUID } = requireFriendPair(data, context)
-  const friendsDoc = await relationRef(currUID, FRIENDS, friendUID).get()
-  return friendsDoc.exists
-})
 
 export const getFriendshipStatus = functions.https.onCall(
   async (data, context) => {

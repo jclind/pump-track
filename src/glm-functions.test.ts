@@ -202,16 +202,12 @@ import {
   OUTGOING_FRIEND_REQUESTS,
   acceptFriendRequest as acceptFriendRequestFn,
   addFriend as addFriendFn,
-  checkIfFriends as checkIfFriendsFn,
   getFriendshipStatus as getFriendshipStatusFn,
-  getNumberOfFriends as getNumberOfFriendsFn,
   getSuggestedFriends as getSuggestedFriendsFn,
   getUsersFriendData as getUsersFriendDataFn,
   removeFriend as removeFriendFn,
   removeIncomingRequest as removeIncomingRequestFn,
   removeOutgoingRequest as removeOutgoingRequestFn,
-  sendFriendAcceptedEmail as sendFriendAcceptedEmailFn,
-  sendFriendRequestEmail as sendFriendRequestEmailFn,
   setUsername as setUsernameFn,
   updateActivity as updateActivityFn,
   updateTotalWorkoutsAndExercises as updateTotalWorkoutsAndExercisesFn,
@@ -223,16 +219,12 @@ type Handler = (data: any, context: any) => Promise<any>
 const call = (fn: unknown) => fn as Handler
 const acceptFriendRequest = call(acceptFriendRequestFn)
 const addFriend = call(addFriendFn)
-const checkIfFriends = call(checkIfFriendsFn)
 const getFriendshipStatus = call(getFriendshipStatusFn)
-const getNumberOfFriends = call(getNumberOfFriendsFn)
 const getSuggestedFriends = call(getSuggestedFriendsFn)
 const getUsersFriendData = call(getUsersFriendDataFn)
 const removeFriend = call(removeFriendFn)
 const removeIncomingRequest = call(removeIncomingRequestFn)
 const removeOutgoingRequest = call(removeOutgoingRequestFn)
-const sendFriendAcceptedEmail = call(sendFriendAcceptedEmailFn)
-const sendFriendRequestEmail = call(sendFriendRequestEmailFn)
 const setUsername = call(setUsernameFn)
 const updateActivity = call(updateActivityFn)
 const updateTotalWorkoutsAndExercises = call(updateTotalWorkoutsAndExercisesFn)
@@ -652,20 +644,6 @@ describe('removing requests', () => {
   })
 })
 
-describe('getNumberOfFriends', () => {
-  it('reads the stored count', async () => {
-    setDoc(`userProfileData/${CURR}`, { numFriends: 5 })
-
-    const count = await getNumberOfFriends({ uid: CURR }, authContext)
-    expect(count).toBe(5)
-  })
-
-  it('returns 0 when the profile has no count', async () => {
-    const count = await getNumberOfFriends({ uid: CURR }, authContext)
-    expect(count).toBe(0)
-  })
-})
-
 describe('updateTotalWorkoutsAndExercises', () => {
   it('increments the stored totals by the given amounts', async () => {
     setDoc(`userProfileData/${CURR}`, {
@@ -835,27 +813,6 @@ describe('getUsersFriendData', () => {
   })
 })
 
-describe('email callables', () => {
-  it.each([
-    ['sendFriendRequestEmail', () => sendFriendRequestEmail],
-    ['sendFriendAcceptedEmail', () => sendFriendAcceptedEmail],
-  ])('%s writes nothing for a signed-in caller', async (_name, fn) => {
-    await expect(
-      fn()({ currUID: CURR, friendUID: FRIEND, currUsername: 'x' }, authContext)
-    ).resolves.toBeNull()
-    expect(h.store.docs.size).toBe(0)
-  })
-
-  it.each([
-    ['sendFriendRequestEmail', () => sendFriendRequestEmail],
-    ['sendFriendAcceptedEmail', () => sendFriendAcceptedEmail],
-  ])('%s rejects a signed-out caller', async (_name, fn) => {
-    await expect(fn()({}, {})).rejects.toMatchObject({
-      code: 'unauthenticated',
-    })
-  })
-})
-
 describe('caller checks', () => {
   it.each([
     ['addFriend', () => addFriend(friendRequestData(), otherContext)],
@@ -864,15 +821,10 @@ describe('caller checks', () => {
       () => acceptFriendRequest(friendRequestData(), otherContext),
     ],
     [
-      'checkIfFriends',
-      () => checkIfFriends({ currUID: CURR, friendUID: FRIEND }, otherContext),
-    ],
-    [
       'getFriendshipStatus',
       () =>
         getFriendshipStatus({ currUID: CURR, friendUID: FRIEND }, otherContext),
     ],
-    ['getNumberOfFriends', () => getNumberOfFriends({ uid: CURR }, otherContext)],
     [
       'removeFriend',
       () => removeFriend({ currUID: CURR, friendUID: FRIEND }, otherContext),
