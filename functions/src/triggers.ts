@@ -30,9 +30,14 @@ const db = (): Firestore => getFirestore()
 type EventInfo = { id: string; time: string }
 
 // True when the event is older than MAX_EVENT_AGE_MS. v2 CloudEvents carry
-// the time in `event.time`. `event.timestamp` is the 1st gen field.
+// the time in `event.time`. `event.timestamp` is the 1st gen field. A missing
+// or unparseable time counts as stale, so the cutoff can't fail open.
 export const isStaleEvent = (event: EventInfo, now = Date.now()) => {
   const ageMs = now - Date.parse(event.time)
+  if (!Number.isFinite(ageMs)) {
+    logger.error('dropped event with no usable time', { id: event.id, time: event.time })
+    return true
+  }
   if (ageMs > MAX_EVENT_AGE_MS) {
     logger.error('dropped stale event', { id: event.id, ageMs })
     return true
@@ -44,17 +49,28 @@ export const isStaleEvent = (event: EventInfo, now = Date.now()) => {
 const isPermanent = (e: unknown) =>
   (e as { code?: unknown })?.code === 'auth/user-not-found'
 
+// The profile holds the username. Older accounts may only have it in the
+// usernames collection, so fall back to the doc whose uid matches, the same
+// way lookupUsername in callables.ts does.
+const senderUsername = async (uid: string) => {
+  const profile = await db().doc(`userProfileData/${uid}`).get()
+  const fromProfile = profile.data()?.username
+  if (typeof fromProfile === 'string' && fromProfile) return fromProfile
+  const owned = await db().collection('usernames').where('uid', '==', uid).limit(1).get()
+  return owned.empty ? '' : owned.docs[0].id
+}
+
 const emailFor = async (kind: FriendEmailKind, senderUID: string, recipientUID: string) => {
-  const [recipient, sender, senderProfile] = await Promise.all([
+  const [recipient, sender, username] = await Promise.all([
     getAuth().getUser(recipientUID),
     getAuth().getUser(senderUID),
-    db().doc(`userProfileData/${senderUID}`).get(),
+    senderUsername(senderUID),
   ])
   if (!recipient.email) return null
   return {
     to: [recipient.email],
     message: buildFriendEmail(kind, recipient.displayName ?? '', sender.displayName ?? '',
-      senderProfile.data()?.username ?? '', sender.photoURL ?? ''),
+      username, sender.photoURL ?? ''),
   }
 }
 

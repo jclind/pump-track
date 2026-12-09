@@ -93,13 +93,15 @@ service cloud.firestore {
   }
 
   // The owner may change only these three. The counts belong to triggers.
+  // Photos come from the Google account, so photoUrl is '' or Google's host.
   function validProfileUpdate() {
     let changed = request.resource.data.diff(resource.data).affectedKeys();
     let d = request.resource.data;
     return changed.hasOnly(['displayName', 'photoUrl', 'lastActiveAt'])
-      && (!('displayName' in changed) || (d.displayName is string && d.displayName.size() <= 100))
+      && (!('displayName' in changed) || (d.displayName is string
+            && d.displayName.size() > 0 && d.displayName.size() <= 100))
       && (!('photoUrl' in changed) || (d.photoUrl is string && d.photoUrl.size() <= 2048
-            && (d.photoUrl == '' || d.photoUrl.matches('^https://.*'))))
+            && (d.photoUrl == '' || d.photoUrl.matches('^https://lh[0-9]+[.]googleusercontent[.]com/.*'))))
       && (!('lastActiveAt' in changed) || d.lastActiveAt == request.time);
   }
 }
