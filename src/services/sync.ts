@@ -98,14 +98,17 @@ const removeEntry = (id: string) => {
 
 let openWrites = 0
 let startupChecks = 0
-// Only a refusal that came after the caller moved on sets this. The uid is the
+// Late refusals, keyed by the doc path the write touched (or a per-save id
+// for a write with no journal). A success clears only the failure for its own
+// key, so one landed save never hides another one's refusal. The uid is the
 // user who made the write, so another user never sees or retries it.
-let failure: {
+type Failure = {
   uid: string | null
   label: string
   message: string
   retry: () => void
-} | null = null
+}
+const failures = new Map<string, Failure>()
 let snapshot: SyncSnapshot = { state: 'saved', label: null, message: null }
 const listeners = new Set<() => void>()
 
@@ -120,8 +123,19 @@ const compute = (): SyncSnapshot => {
       message: null,
     }
   }
-  if (failure) {
-    return { state: 'failed', label: failure.label, message: failure.message }
+  if (failures.size === 1) {
+    const [only] = failures.values()
+    return { state: 'failed', label: only.label, message: only.message }
+  }
+  if (failures.size > 1) {
+    const [first] = failures.values()
+    // The chip reads "{label} didn't save", so this reads "2 changes didn't
+    // save". The title keeps the first refusal's reason.
+    return {
+      state: 'failed',
+      label: `${failures.size} changes`,
+      message: first.message,
+    }
   }
   return { state: 'saved', label: null, message: null }
 }
@@ -155,31 +169,35 @@ export const useSyncStatus = () =>
   useSyncExternalStore(subscribeSync, getSyncSnapshot, getSyncSnapshot)
 
 export const retryFailed = () => {
-  const current = failure
-  failure = null
+  const current = [...failures.values()]
+  failures.clear()
   emit()
-  current?.retry()
+  current.forEach(f => f.retry())
 }
 
 export const dismissFailed = () => {
-  failure = null
+  failures.clear()
   emit()
 }
 
 // Called with the signed-in uid, or null on sign-out. Drops a failure that
 // belongs to another user.
 export const setSyncUser = (uid: string | null) => {
-  if (failure && failure.uid !== uid) {
-    failure = null
-    emit()
-  }
+  let dropped = false
+  failures.forEach((f, key) => {
+    if (f.uid !== uid) {
+      failures.delete(key)
+      dropped = true
+    }
+  })
+  if (dropped) emit()
 }
 
 // For tests.
 export const resetSync = () => {
   openWrites = 0
   startupChecks = 0
-  failure = null
+  failures.clear()
   checkedUids.clear()
   emit()
 }
@@ -187,11 +205,9 @@ export const resetSync = () => {
 // ---------- writes ----------
 
 // One save as the caller sees it: `waiting` while the caller still awaits the
-// result, `late` once it moved on, `thrown` once it got a refusal. `failed`
-// holds the late-refused writes, so Retry reruns all of them together.
+// result, `late` once it moved on, `thrown` once it got a refusal.
 type SaveContext = {
   phase: 'waiting' | 'late' | 'thrown'
-  failed: SyncWrite[]
 }
 
 // Journals one write, starts it, and tracks it until it settles. The
@@ -204,6 +220,7 @@ const track = (
   const uid = auth?.currentUser?.uid ?? null
   const entryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
   const journal = write.journal && uid ? write.journal : null
+  const failureKey = write.journal?.path ?? `save-${entryId}`
   if (journal) {
     addEntry({
       ...journal,
@@ -228,7 +245,8 @@ const track = (
   return promise.then(
     () => {
       settle()
-      if (failure?.label === opts.label) failure = null
+      // A newer write to the same doc replaces the one that failed.
+      failures.delete(failureKey)
       emit()
     },
     async (error: unknown) => {
@@ -248,15 +266,14 @@ const track = (
       // refusal, from the user who is still signed in, gets the chip.
       if (ctx.phase === 'late' && (auth?.currentUser?.uid ?? null) === uid) {
         console.log(error)
-        ctx.failed.push(write)
-        failure = {
+        failures.set(failureKey, {
           uid,
           label: opts.label,
           message: (opts.message ?? errorMessage)(error),
           retry: () => {
-            saveWrites(ctx.failed, opts).catch(() => {})
+            saveWrites([write], opts).catch(() => {})
           },
-        }
+        })
       }
       emit()
       throw error
@@ -305,7 +322,7 @@ export const waitForCommit = (
   label: string,
   message: (error: unknown) => string = errorMessage
 ): Promise<void> =>
-  waitFor(commit, { phase: 'waiting', failed: [] }, error => {
+  waitFor(commit, { phase: 'waiting' }, error => {
     console.log(error)
     toast.error(`${label} didn't save: ${message(error)}`, {
       position: 'bottom-center',
@@ -316,7 +333,7 @@ export const waitForCommit = (
 // import passes one SyncWrite per batch, each with its own journal entry. A
 // late refusal shows the failed chip with Retry instead of a toast.
 export const saveWrites = (writes: SyncWrite[], opts: SaveOptions) => {
-  const ctx: SaveContext = { phase: 'waiting', failed: [] }
+  const ctx: SaveContext = { phase: 'waiting' }
   return waitFor(
     Promise.all(writes.map(write => track(write, opts, ctx))),
     ctx,
@@ -361,9 +378,9 @@ const checkEntries = async (entries: JournalEntry[]) => {
   }
   if (lost.length > 0) {
     toast.error(
-      `A change from before the reload didn't save: ${[
-        ...new Set(lost),
-      ].join(', ')}`,
+      `A change from before the reload didn't save: ${[...new Set(lost)].join(
+        ', '
+      )}`,
       { position: 'bottom-center' }
     )
   }

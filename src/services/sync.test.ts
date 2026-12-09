@@ -177,6 +177,68 @@ describe('sync status', () => {
     expect(getSyncSnapshot().state).toBe('saved')
   })
 
+  it("a landed save keeps another doc's refusal, and the chip counts open failures", async () => {
+    setOnline(false)
+    const a = deferred()
+    const b = deferred()
+    const c = deferred()
+    const startA = vi
+      .fn()
+      .mockReturnValueOnce(a.promise)
+      .mockResolvedValueOnce(undefined)
+    const startC = vi
+      .fn()
+      .mockReturnValueOnce(c.promise)
+      .mockResolvedValueOnce(undefined)
+    const write = (start: () => Promise<unknown>, path: string) => ({
+      start,
+      journal: { writeId: 'w', path, kind: 'set' as const },
+    })
+    await saveWrites([write(startA, 'usersData/u1/workouts/a')], {
+      label: 'Workout',
+    })
+    await saveWrites([write(() => b.promise, 'usersData/u1/workouts/b')], {
+      label: 'Workout',
+    })
+    await saveWrites([write(startC, 'usersData/u1/workouts/c')], {
+      label: 'Workout',
+    })
+    a.reject(new Error('nope'))
+    await flush()
+    b.resolve()
+    await flush()
+    c.reject(new Error('nope'))
+    await flush()
+    expect(getSyncSnapshot().label).toBe('2 changes')
+    setOnline(true)
+    retryFailed()
+    await flush()
+    expect(startA).toHaveBeenCalledTimes(2)
+    expect(startC).toHaveBeenCalledTimes(2)
+    expect(getSyncSnapshot().state).toBe('saved')
+  })
+
+  it("a newer save to the same doc clears that doc's refusal", async () => {
+    setOnline(false)
+    const a = deferred()
+    const journal = {
+      writeId: 'w',
+      path: 'usersData/u1/workouts/a',
+      kind: 'set' as const,
+    }
+    await saveWrites([{ start: () => a.promise, journal }], {
+      label: 'Workout',
+    })
+    a.reject(new Error('nope'))
+    await flush()
+    expect(getSyncSnapshot().state).toBe('failed')
+    await saveWrites([{ start: () => Promise.resolve(), journal }], {
+      label: 'Workout',
+    })
+    await flush()
+    expect(getSyncSnapshot().state).toBe('saved')
+  })
+
   it('Dismiss clears the failed chip without a retry', async () => {
     setOnline(false)
     const d = deferred()
