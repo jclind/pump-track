@@ -445,6 +445,8 @@ if (mode === '--reverse' || mode === '--reverse-dry-run') {
 if (mode === '--recount-profiles') {
   const state = await load()
   const totalsOnly = flag('--totals-only')
+  // After a reverse, pair docs are leftovers and would give wrong friend counts.
+  if (state.lastRun === 'reverse' && !totalsOnly) die('the last run was a --reverse, so pair docs are stale. Pass --totals-only.')
   let n = 0
   for (const uid of uidsFor(state.profiles)) {
     const changed = await recountProfile(uid, { friends: !totalsOnly })

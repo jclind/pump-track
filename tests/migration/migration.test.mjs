@@ -244,6 +244,22 @@ test('--totals-only leaves numFriends', async () => {
   assert.equal(await friendCount('u01'), 2)
 })
 
+test('--recount-profiles needs --totals-only after a reverse', async () => {
+  ok(migrate('--apply'))
+  ok(migrate('--reverse'))
+  // During the rollback u01 and u02 unfriend in the old app.
+  await db.doc('userProfileData/u01/friends/u02').delete()
+  await db.doc('userProfileData/u02/friends/u01').delete()
+  await db.doc('userProfileData/u02').update({ numFriends: 0 })
+  for (const args of [[], ['--uid', 'u02']]) {
+    const r = migrate('--recount-profiles', ...args)
+    assert.equal(r.code, 2, r.out)
+    assert.match(r.out, /Pass --totals-only/)
+  }
+  ok(migrate('--recount-profiles', '--totals-only'))
+  assert.equal((await profile('u02')).numFriends, 0)
+})
+
 test('rerun of --apply writes 0', async () => {
   ok(migrate('--apply'))
   assert.match(ok(migrate('--apply')), /^0 writes \(/m)
