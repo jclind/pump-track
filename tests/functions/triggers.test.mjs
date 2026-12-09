@@ -170,6 +170,18 @@ test('accept with the requester deleted from Auth: both counts updated, no mail 
   assert.equal((await profile('t-f')).numFriends, 1)
 })
 
+test('older account with its username only in usernames: the email links to that name', async () => {
+  // t-v's profile has no username; the usernames doc is the only record.
+  await db.doc('userProfileData/t-v').update({ username: FieldValue.delete() })
+  await db.doc('usernames/legacyv').set({ uid: 't-v' })
+  const pending = { users: ['t-v', 't-w'], requester: 't-w', recipient: 't-v', status: 'pending' }
+  await fns.handleFriendshipChange('legacy-username', pending, { ...pending, status: 'accepted' }, async () => {})
+  const mail = await db.doc('mail/legacy-username').get()
+  assert.ok(mail.exists)
+  assert.equal(mail.data().to[0], email('t-w'))
+  assert.match(mail.data().message.html, /\/user\/legacyv"/)
+})
+
 test('recount error is rethrown after the email step', async () => {
   const pending = { users: ['t-h', 't-i'], requester: 't-h', recipient: 't-i', status: 'pending' }
   const failing = async () => { throw new Error('recount failed') }
