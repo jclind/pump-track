@@ -1,10 +1,15 @@
 @import '../../helpers.scss';
 
-// Fixed under the nav, so showing it never moves the page.
+// Fixed under the nav, so showing it never moves the page. With no left or
+// right set, .App's align-items centers it over the same 450px column the
+// pages use, and the chip ends where the form's inputs do.
 .sync-status {
   position: fixed;
   top: calc(#{$navbar-height} + 8px);
-  right: 12px;
+  width: 90%;
+  max-width: calc(#{$max-width} * 0.9);
+  display: flex;
+  justify-content: flex-end;
   z-index: 50;
   pointer-events: none;
 }
