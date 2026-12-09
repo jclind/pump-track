@@ -177,11 +177,15 @@ const recountProfile = async (uid, { friends = true, extra = {}, dry = false, ex
 }
 
 const positive = m => Object.fromEntries(Object.entries(m || {}).filter(([, v]) => typeof v === 'number' && v > 0).sort())
+// Keys are normalized the way 1.9.x normalizes titles (tracker.ts
+// normalizeTitle), so a name saved by an older app as "Push Day " counts
+// under "push day".
 const tally = (docs, field) => {
   const m = {}
   for (const d of docs) {
-    const name = d.data()[field]
-    if (typeof name === 'string' && name.trim()) m[name] = (m[name] || 0) + 1
+    const raw = d.data()[field]
+    const name = typeof raw === 'string' ? raw.toLowerCase().trim() : ''
+    if (name) m[name] = (m[name] || 0) + 1
   }
   return m
 }

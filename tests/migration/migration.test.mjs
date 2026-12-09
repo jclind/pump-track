@@ -223,6 +223,17 @@ test('title drift is recounted', async () => {
   assert.deepEqual((await db.doc('usersData/u01').get()).data().workoutTitles, { push: 2, legs: 1 })
 })
 
+test('title recount keys on the normalized title', async () => {
+  // An older app saved names without normalizing them.
+  await db.doc('usersData/u01/workouts/u01w0').update({ name: 'Push ' })
+  await db.doc('usersData/u01/exercises/u01w0e0').update({ name: ' Bench' })
+  ok(migrate('--apply'))
+  const u01 = (await db.doc('usersData/u01').get()).data()
+  assert.deepEqual(u01.workoutTitles, { push: 2, legs: 1 })
+  assert.deepEqual(u01.exerciseTitles, { bench: 5 })
+  ok(migrate('--verify'))
+})
+
 test('--recount-profiles --uid touches one profile', async () => {
   const u02 = await profile('u02')
   ok(migrate('--recount-profiles', '--uid', 'u01'))
