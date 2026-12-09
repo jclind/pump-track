@@ -4,10 +4,11 @@ import {
   getUserData,
   getUsername,
   signupWithGoogle,
+  updateUserActivity,
 } from './auth'
 import { auth } from './firestore'
 import { signInWithCredential, signInWithPopup, signOut } from 'firebase/auth'
-import { doc, setDoc } from 'firebase/firestore'
+import { doc, getDocs, updateDoc } from 'firebase/firestore'
 import toast from 'react-hot-toast'
 import { PUMP_TRACK_LS_USERNAME } from './PUMP_TRACK_LS'
 
@@ -15,24 +16,30 @@ import { PUMP_TRACK_LS_USERNAME } from './PUMP_TRACK_LS'
 // profile doc
 const usernames: { id: string; uid: string }[] = []
 const profiles = new Set<string>()
-// Names setUsername tried, in order
-const attempts: string[] = []
-// When set, setUsername stays pending until the test releases it, like a
-// cold start
-let holdSetUsername = false
-let releaseSetUsername = () => {}
-// Names someone else already owns
-const taken = new Set<string>()
+// Each committed batch, as the list of doc paths it wrote
+const commits: string[][] = []
+// Profile data written, in order
+const profileWrites: Record<string, unknown>[] = []
+// When set, a commit stays pending until the test releases it, like a slow
+// network
+let holdCommit = false
+let releaseCommit = () => {}
+// Names someone else claims between the read and the commit
+const raced = new Set<string>()
+// Runs once at the next commit and makes it fail, like another tab of the
+// same user committing its own sign-up first
+let otherTab: (() => void) | null = null
 
 const T1 = 'Tue, 10 Nov 2026 19:14:30 GMT'
 const T2 = 'Wed, 11 Nov 2026 08:00:00 GMT'
 let lastSignInTime = T1
 
+type Ref = { coll: string; id: string }
+
 vi.mock('./firestore', () => ({
   auth: { currentUser: null },
   db: {},
   emulatorsOn: false,
-  firebaseFunctions: {},
 }))
 vi.mock('firebase/auth', () => ({
   GoogleAuthProvider: class {},
@@ -54,14 +61,15 @@ vi.mock('firebase/auth', () => ({
 vi.mock('firebase/firestore', () => ({
   collection: vi.fn(),
   doc: vi.fn((_db: unknown, coll: string, id: string) => ({ coll, id })),
-  getDoc: vi.fn(async (ref: { coll: string; id: string }) => {
+  getDoc: vi.fn(async (ref: Ref) => {
     if (ref.coll === 'usernames') {
       const found = usernames.find(u => u.id === ref.id)
       return { exists: () => !!found, data: () => found }
     }
+    const owned = usernames.find(u => u.uid === ref.id)
     return {
       exists: () => profiles.has(ref.id),
-      data: () => ({ username: 'from-profile' }),
+      data: () => ({ username: owned?.id ?? 'from-profile' }),
     }
   }),
   getDocs: vi.fn(async () => ({
@@ -69,24 +77,38 @@ vi.mock('firebase/firestore', () => ({
       usernames.filter(u => u.uid === 'u1').forEach(u => cb({ id: u.id })),
   })),
   query: vi.fn(),
-  setDoc: vi.fn(async (ref: { id: string }) => {
-    profiles.add(ref.id)
-  }),
   where: vi.fn(),
-}))
-vi.mock('firebase/functions', () => ({
-  httpsCallable: () => async (data: { username: string }) => {
-    attempts.push(data.username)
-    if (taken.has(data.username)) {
-      throw Object.assign(new Error('username is taken'), {
-        code: 'functions/already-exists',
-      })
+  serverTimestamp: vi.fn(() => 'SERVER_TIME'),
+  updateDoc: vi.fn(async () => {}),
+  writeBatch: vi.fn(() => {
+    const writes: [Ref, Record<string, unknown>][] = []
+    return {
+      set: (ref: Ref, data: Record<string, unknown>) => writes.push([ref, data]),
+      commit: async () => {
+        if (holdCommit) {
+          await new Promise<void>(resolve => (releaseCommit = resolve))
+        }
+        const name = writes.find(([r]) => r.coll === 'usernames')?.[0].id
+        const other = otherTab
+        otherTab = null
+        other?.()
+        if (other || (name && raced.has(name))) {
+          throw Object.assign(new Error('Missing or insufficient permissions.'), {
+            code: 'permission-denied',
+          })
+        }
+        commits.push(writes.map(([r]) => `${r.coll}/${r.id}`))
+        for (const [r, data] of writes) {
+          if (r.coll === 'usernames') {
+            usernames.push({ id: r.id, uid: data.uid as string })
+          } else {
+            profiles.add(r.id)
+            profileWrites.push(data)
+          }
+        }
+      },
     }
-    if (holdSetUsername) {
-      await new Promise<void>(resolve => (releaseSetUsername = resolve))
-    }
-    usernames.push({ id: data.username, uid: 'u1' })
-  },
+  }),
 }))
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }))
 
@@ -95,10 +117,12 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 beforeEach(() => {
   vi.clearAllMocks()
   usernames.length = 0
-  attempts.length = 0
+  commits.length = 0
+  profileWrites.length = 0
   profiles.clear()
-  taken.clear()
-  holdSetUsername = false
+  raced.clear()
+  otherTab = null
+  holdCommit = false
   lastSignInTime = T1
   localStorage.clear()
   ;(auth as { currentUser: unknown }).currentUser = null
@@ -106,7 +130,7 @@ beforeEach(() => {
 
 describe('getUsername', () => {
   it('waits for a sign-up in progress instead of finding no username', async () => {
-    holdSetUsername = true
+    holdCommit = true
     const signup = signupWithGoogle()
     await tick()
     let found: string | undefined
@@ -114,19 +138,22 @@ describe('getUsername', () => {
     await tick()
     expect(found).toBeUndefined()
 
-    releaseSetUsername()
+    releaseCommit()
     await signup
     await lookup
     expect(found).toBe('samlee8070000')
   })
 
-  it('caches the username under the uid, and never caches an empty one', async () => {
+  it('reads the name from the own profile, and never caches an empty one', async () => {
     ;(auth as { currentUser: unknown }).currentUser = { uid: 'u1' }
     expect(await getUsername()).toBe('')
     expect(localStorage.getItem(PUMP_TRACK_LS_USERNAME)).toBeNull()
 
     usernames.push({ id: 'samlee1', uid: 'u1' })
+    profiles.add('u1')
     expect(await getUsername()).toBe('samlee1')
+    expect(doc).toHaveBeenCalledWith(expect.anything(), 'userProfileData', 'u1')
+    expect(getDocs).not.toHaveBeenCalled()
     expect(JSON.parse(localStorage.getItem(PUMP_TRACK_LS_USERNAME)!)).toEqual({
       u1: 'samlee1',
     })
@@ -135,6 +162,7 @@ describe('getUsername', () => {
   it('treats a corrupt cache entry as a miss', async () => {
     ;(auth as { currentUser: unknown }).currentUser = { uid: 'u1' }
     usernames.push({ id: 'samlee1', uid: 'u1' })
+    profiles.add('u1')
     for (const bad of ['{not json', 'null', '"text"', '{"u1":5}']) {
       localStorage.setItem(PUMP_TRACK_LS_USERNAME, bad)
       expect(await getUsername()).toBe('samlee1')
@@ -144,13 +172,20 @@ describe('getUsername', () => {
 })
 
 describe('signupWithGoogle', () => {
-  it('creates the username and profile for a new user', async () => {
+  it('writes the username and profile in one batch for a new user', async () => {
     await signupWithGoogle()
-    expect(attempts).toEqual(['samlee8070000'])
-    expect(profiles.has('u1')).toBe(true)
-    expect(vi.mocked(setDoc).mock.calls[0][1]).toMatchObject({
-      username: 'samlee8070000',
+    expect(commits).toEqual([
+      ['usernames/samlee8070000', 'userProfileData/u1'],
+    ])
+    expect(profileWrites[0]).toEqual({
+      createdAt: new Date(T1).getTime(),
       displayName: 'Sam Lee',
+      photoUrl: '',
+      username: 'samlee8070000',
+      totalWorkouts: 0,
+      totalExercises: 0,
+      lastActive: new Date(T1).getTime(),
+      lastActiveAt: 'SERVER_TIME',
     })
   })
 
@@ -158,49 +193,76 @@ describe('signupWithGoogle', () => {
     lastSignInTime = T2
     profiles.add('u1')
     await signupWithGoogle()
-    expect(attempts).toEqual([])
-    expect(setDoc).not.toHaveBeenCalled()
+    expect(commits).toEqual([])
+    expect(getDocs).not.toHaveBeenCalled()
   })
 
-  it('finishes an earlier sign-up that stopped before the profile', async () => {
+  it('writes only the profile when the uid already owns a name', async () => {
     lastSignInTime = T2
     usernames.push({ id: 'samlee8070000', uid: 'u1' })
     await signupWithGoogle()
-    // The username it already owns is reused, not claimed again
-    expect(attempts).toEqual([])
-    expect(vi.mocked(setDoc).mock.calls[0][1]).toMatchObject({
-      username: 'samlee8070000',
-    })
-  })
-
-  it('finishes an earlier sign-up that stopped before the username', async () => {
-    lastSignInTime = T2
-    await signupWithGoogle()
-    expect(attempts).toEqual(['samlee8070000'])
-    expect(profiles.has('u1')).toBe(true)
+    expect(commits).toEqual([['userProfileData/u1']])
+    expect(profileWrites[0]).toMatchObject({ username: 'samlee8070000' })
   })
 
   it('tries another suffix when the username is taken', async () => {
-    taken.add('samlee8070000')
+    usernames.push({ id: 'samlee8070000', uid: 'someone' })
     await signupWithGoogle()
-    expect(attempts).toHaveLength(2)
-    expect(attempts[1]).toMatch(/^samlee\d{7}$/)
-    expect(vi.mocked(setDoc).mock.calls[0][1]).toMatchObject({
-      username: attempts[1],
-    })
+    expect(commits).toHaveLength(1)
+    expect(commits[0][0]).toMatch(/^usernames\/samlee\d{7}$/)
+    expect(commits[0][0]).not.toBe('usernames/samlee8070000')
+  })
+
+  it('retries with another suffix when a race loses with permission-denied', async () => {
+    raced.add('samlee8070000')
+    await signupWithGoogle()
+    expect(commits).toHaveLength(1)
+    expect(profileWrites[0].username).toMatch(/^samlee\d{7}$/)
+    expect(profileWrites[0].username).not.toBe('samlee8070000')
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('stays signed in when another tab of the same user signs up first', async () => {
+    otherTab = () => {
+      usernames.push({ id: 'samlee8070000', uid: 'u1' })
+      profiles.add('u1')
+    }
+    await signupWithGoogle()
+    expect(commits).toEqual([])
+    expect(signOut).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(auth.currentUser).not.toBeNull()
+  })
+
+  it('writes only the profile when another tab took a name but has no profile yet', async () => {
+    otherTab = () => usernames.push({ id: 'samlee8070000', uid: 'u1' })
+    await signupWithGoogle()
+    expect(commits).toEqual([['userProfileData/u1']])
+    expect(profileWrites[0]).toMatchObject({ username: 'samlee8070000' })
+    expect(signOut).not.toHaveBeenCalled()
+  })
+
+  it('stays signed in when another tab writes the profile before the profile-only batch', async () => {
+    lastSignInTime = T2
+    usernames.push({ id: 'samlee8070000', uid: 'u1' })
+    otherTab = () => profiles.add('u1')
+    await signupWithGoogle()
+    expect(commits).toEqual([])
+    expect(signOut).not.toHaveBeenCalled()
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(auth.currentUser).not.toBeNull()
   })
 
   it('reports an error and signs out when every name is taken', async () => {
     const random = vi.spyOn(Math, 'random').mockReturnValue(0)
-    taken.add('samlee8070000')
-    taken.add('samlee0000000')
+    usernames.push({ id: 'samlee8070000', uid: 'someone' })
+    usernames.push({ id: 'samlee0000000', uid: 'someone' })
     try {
       await signupWithGoogle()
     } finally {
       random.mockRestore()
     }
-    expect(attempts).toHaveLength(5)
-    expect(setDoc).not.toHaveBeenCalled()
+    expect(commits).toEqual([])
     expect(signOut).toHaveBeenCalled()
     expect(vi.mocked(toast.error).mock.calls[0][0]).toMatch(
       /Couldn't pick a username/
@@ -218,7 +280,7 @@ describe('signupWithGoogle when the popup fails', () => {
     )
     await signupWithGoogle()
     expect(toast.error).not.toHaveBeenCalled()
-    expect(setDoc).not.toHaveBeenCalled()
+    expect(commits).toEqual([])
   })
 
   it('cancels the first popup silently when a second click opens another', async () => {
@@ -235,7 +297,7 @@ describe('signupWithGoogle when the popup fails', () => {
     await Promise.all([first, second])
     expect(toast.error).not.toHaveBeenCalled()
     // The second popup signed in and created the profile once
-    expect(setDoc).toHaveBeenCalledTimes(1)
+    expect(commits).toHaveLength(1)
   })
 
   it('shows nothing for auth/user-cancelled', async () => {
@@ -267,9 +329,9 @@ describe('signupWithGoogle when the popup fails', () => {
 
   it('reports the credential before the profile work starts', async () => {
     const events: string[] = []
-    vi.mocked(setDoc).mockImplementationOnce(async ref => {
+    vi.mocked(getDocs).mockImplementationOnce(async () => {
       events.push('profile')
-      profiles.add((ref as unknown as { id: string }).id)
+      return { forEach: () => {} } as never
     })
     await signupWithGoogle(undefined, () => events.push('credential'))
     expect(events).toEqual(['credential', 'profile'])
@@ -331,6 +393,72 @@ describe('getUserData', () => {
   it('returns the profile of a known username', async () => {
     usernames.push({ id: 'sam', uid: 'u1' })
     profiles.add('u1')
-    expect(await getUserData('sam')).toEqual({ username: 'from-profile' })
+    expect(await getUserData('sam')).toEqual({ username: 'sam' })
+  })
+})
+
+describe('updateUserActivity', () => {
+  const HOUR = 60 * 60 * 1000
+
+  it('stamps lastActiveAt with the server time, at most once an hour', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(10 * HOUR)
+    try {
+      ;(auth as { currentUser: unknown }).currentUser = { uid: 'u1' }
+      await updateUserActivity()
+      await updateUserActivity()
+      expect(updateDoc).toHaveBeenCalledTimes(1)
+      expect(updateDoc).toHaveBeenCalledWith(
+        { coll: 'userProfileData', id: 'u1' },
+        { lastActiveAt: 'SERVER_TIME' }
+      )
+      now.mockReturnValue(11 * HOUR)
+      await updateUserActivity()
+      expect(updateDoc).toHaveBeenCalledTimes(2)
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  it('does nothing when signed out', async () => {
+    await updateUserActivity()
+    expect(updateDoc).not.toHaveBeenCalled()
+  })
+
+  it('shows no message on failure and tries again next time', async () => {
+    ;(auth as { currentUser: unknown }).currentUser = { uid: 'u1' }
+    vi.mocked(updateDoc).mockRejectedValueOnce(new Error('offline'))
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    await updateUserActivity()
+    await tick()
+    log.mockRestore()
+    expect(toast.error).not.toHaveBeenCalled()
+    await updateUserActivity()
+    expect(updateDoc).toHaveBeenCalledTimes(2)
+  })
+
+  it('resolves without waiting for the server to ack the stamp', async () => {
+    ;(auth as { currentUser: unknown }).currentUser = { uid: 'u1' }
+    vi.mocked(updateDoc).mockReturnValueOnce(new Promise<void>(() => {}))
+    let done = false
+    void updateUserActivity().then(() => (done = true))
+    await tick()
+    expect(updateDoc).toHaveBeenCalledTimes(1)
+    expect(done).toBe(true)
+  })
+
+  it('never throws when localStorage throws', async () => {
+    ;(auth as { currentUser: unknown }).currentUser = { uid: 'u1' }
+    const get = vi
+      .spyOn(Storage.prototype, 'getItem')
+      .mockImplementation(() => {
+        throw new Error('SecurityError')
+      })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      await expect(updateUserActivity()).resolves.toBeUndefined()
+    } finally {
+      get.mockRestore()
+      log.mockRestore()
+    }
   })
 })
