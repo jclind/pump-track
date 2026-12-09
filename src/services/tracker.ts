@@ -48,28 +48,24 @@ const showError = (error: unknown) => {
 
 const normalizeTitle = (title: string) => title.toLowerCase().trim()
 
-// Title counts and profile totals, worked out once the data itself is saved.
-// They run in the background, since the totals call can take seconds on a
-// cold start and nothing on screen waits for it. One at a time and in order,
-// so an add and a delete right after it can't land the wrong way round. The
-// save already happened, so a failure is logged and not shown.
-let followUps: Promise<void> = Promise.resolve()
-
-const afterSave = (followUp: () => Promise<void>) => {
-  const uid = auth?.currentUser?.uid
-  followUps = followUps.then(async () => {
-    // Signed out, or someone else signed in, while this one waited.
-    if (auth?.currentUser?.uid !== uid) return
-    try {
-      await followUp()
-    } catch (error) {
-      console.log(error)
-    }
-  })
+// Title counts and profile totals are updated after the workout itself is
+// saved. If that follow-up fails, the save still happened, so log it and
+// don't report the whole action as failed.
+const afterSave = async (followUp: () => Promise<void>) => {
+  try {
+    await followUp()
+  } catch (error) {
+    console.log(error)
+  }
 }
 
-// For tests.
-export const followUpsDone = () => followUps
+// The counts shown on the profile. Not awaited: this is a Cloud Function that
+// can take seconds on a cold start, and nothing on screen waits for it.
+const countInBackground = (numWorkouts: number, numExercises: number) => {
+  updateTotalWorkoutsAndExercises(numWorkouts, numExercises).catch(
+    (error: unknown) => console.log(error)
+  )
+}
 
 // A write with no data is a delete.
 type PendingWrite = { ref: DocumentReference; data?: DocumentData }
@@ -152,10 +148,10 @@ export const addWorkout = async (
         { ref: workoutDocRef, data: { ...workoutData } },
         ...writes,
       ])
-      afterSave(async () => {
+      countInBackground(1, titles.length)
+      await afterSave(async () => {
         await updateUniqueTitles('workoutTitles', workoutTitle)
         await updateUniqueTitles('exerciseTitles', titles)
-        await updateTotalWorkoutsAndExercises(1, titles.length)
         await updateUserActivity()
       })
 
@@ -210,13 +206,10 @@ export const importWorkouts = async (
   })
 
   await commitInChunks(writes)
-  afterSave(async () => {
+  countInBackground(imported.length, exerciseTitles.length)
+  await afterSave(async () => {
     await updateUniqueTitles('workoutTitles', workoutTitles)
     await updateUniqueTitles('exerciseTitles', exerciseTitles)
-    await updateTotalWorkoutsAndExercises(
-      imported.length,
-      exerciseTitles.length
-    )
   })
   return imported
 }
@@ -247,13 +240,13 @@ export const deleteWorkout = async (workoutID: string) => {
   })
 
   await commitInChunks(writes)
-  afterSave(async () => {
+  countInBackground(
+    workoutSnapshot.exists() ? -1 : 0,
+    -exercisesQuerySnapshot.size
+  )
+  await afterSave(async () => {
     await updateUniqueTitles('workoutTitles', null, workoutName)
     await updateUniqueTitles('exerciseTitles', null, exerciseTitles)
-    await updateTotalWorkoutsAndExercises(
-      workoutSnapshot.exists() ? -1 : 0,
-      -exercisesQuerySnapshot.size
-    )
   })
 }
 
@@ -567,7 +560,7 @@ export const updateExercise = async (
   if (!name) {
     if (existing.exists()) {
       await deleteDoc(exerciseDocRef)
-      afterSave(() => updateTotalWorkoutsAndExercises(0, -1))
+      countInBackground(0, -1)
     }
   } else if (existing.exists()) {
     await updateDoc(exerciseDocRef, {
@@ -585,11 +578,11 @@ export const updateExercise = async (
       index,
       maxWeight,
     })
-    afterSave(() => updateTotalWorkoutsAndExercises(0, 1))
+    countInBackground(0, 1)
   }
 
   if (name !== (oldName ?? '')) {
-    afterSave(() =>
+    await afterSave(() =>
       updateUniqueTitles('exerciseTitles', name || null, oldName)
     )
   }
@@ -613,7 +606,7 @@ export const updateWorkout = async (
   await updateDoc(workoutDocRef, data)
   if (data.name && data.name !== normalizeTitle(currWorkoutData.name)) {
     const newName = data.name
-    afterSave(() =>
+    await afterSave(() =>
       updateUniqueTitles('workoutTitles', newName, currWorkoutData.name)
     )
   }

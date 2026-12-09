@@ -1,22 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import * as tracker from './tracker'
+import {
+  deleteWorkout,
+  getWorkouts,
+  importWorkouts,
+  updateExercise,
+  updateUniqueTitles,
+  updateWorkout,
+} from './tracker'
 import { parseExercise } from '../util/parseExercise'
 import { ExercisesServerDataType, WorkoutDataType } from '../types'
-
-const { getWorkouts, updateUniqueTitles, followUpsDone } = tracker
-
-// Each also waits for the title counts, which land after the save.
-const settled =
-  <A extends unknown[], R>(fn: (...args: A) => Promise<R>) =>
-  async (...args: A) => {
-    const result = await fn(...args)
-    await followUpsDone()
-    return result
-  }
-const deleteWorkout = settled(tracker.deleteWorkout)
-const importWorkouts = settled(tracker.importWorkouts)
-const updateExercise = settled(tracker.updateExercise)
-const updateWorkout = settled(tracker.updateWorkout)
 
 // A small in-memory Firestore: documents keyed by path, queries that
 // understand where('==' / '>='), and batches that record their size.
