@@ -127,6 +127,19 @@ test('a reverse that stops during marker deletes reruns to the old model exactly
   assert.equal((await db.collection('friendshipMigrations').get()).size, 0)
 })
 
+test('a reverse rerun after it stopped before numFriends fixes the counts', async () => {
+  ok(migrate('--apply'))
+  // A friendship made after cutover. The reverse writes its two friends docs
+  // first, then numFriends. Stop after the friends docs.
+  const at = Timestamp.fromMillis(Date.UTC(2026, 10, 1))
+  await db.doc(`friendships/${pair('u11', 'u12')}`).set({ users: ['u11', 'u12'], requester: 'u11', recipient: 'u12', status: 'accepted', createdAt: at, acceptedAt: at })
+  assert.match(ok(migrate('--reverse', '--stop-after', '2')), /stopped after 2 of/)
+  assert.ok((await db.doc('userProfileData/u12/friends/u11').get()).exists)
+  assert.notEqual((await profile('u12')).numFriends, await friendCount('u12'))
+  ok(migrate('--reverse'))
+  for (const uid of ['u11', 'u12']) assert.equal((await profile(uid)).numFriends, await friendCount(uid), uid)
+})
+
 test('forward run after a rollback rebuilds pairs changed during the rollback', async () => {
   ok(migrate('--apply'))
   // A live pair created and accepted after cutover.

@@ -433,9 +433,14 @@ if (mode === '--reverse' || mode === '--reverse-dry-run') {
       if (kind === 'friends') setFriend(uid, other, true)
       changed = true
     }
-    if (changed) { touched.add(a); touched.add(b); report(p ? (m ? 'pair changed after migration' : 'pair created after migration') : 'pair removed after migration', id) }
+    // Both users get a numFriends recount even when the old docs already
+    // match, because a rerun after a reverse stopped before its numFriends
+    // writes finds nothing to change.
+    touched.add(a); touched.add(b)
+    if (changed) { report(p ? (m ? 'pair changed after migration' : 'pair created after migration') : 'pair removed after migration', id) }
   }
-  // numFriends for touched users only, from the friends docs left.
+  // numFriends for the users of pairs not left as migrated, from the friends
+  // docs left. Only counts that differ are written.
   const profileWrites = []
   for (const uid of touched) {
     const n = (friendDocs.get(uid) || new Set()).size
