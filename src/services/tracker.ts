@@ -630,11 +630,44 @@ export const getNumberOfTotalExercises = async (): Promise<
     }
   }
 }
+// How long an edit waits to read the exercise doc before it uses the
+// workout copy instead.
+const EXERCISE_READ_WAIT_MS = 2000
+
+// The exercise's current name, from its doc on the server. The caller's
+// workout copy may be stale against another device, so the doc wins. Offline,
+// on a read error, or after EXERCISE_READ_WAIT_MS, this returns null and the
+// caller uses its copy, so an edit never waits on the network.
+const readExerciseName = async (
+  ref: DocumentReference
+): Promise<string | null> => {
+  if (isOffline()) return null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<null>(resolve => {
+    timer = setTimeout(() => resolve(null), EXERCISE_READ_WAIT_MS)
+  })
+  const read = getDoc(ref).then(
+    snapshot => {
+      if (snapshot.metadata?.fromCache) return null
+      if (!snapshot.exists()) return ''
+      const name = (snapshot.data() as ExercisesServerDataType).name
+      return normalizeTitle(name || '')
+    },
+    () => null
+  )
+  try {
+    return await Promise.race([read, timeout])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 // Saves one edited exercise of a past workout: the workout doc, the exercise
 // doc, and the title change go in one batch, so they can't land apart.
 // Throws on failure, so the caller can put the old text back.
-// The exercise doc exists only if the old text had a name, as
-// exerciseDocWrites writes it, so no read is needed and this works offline.
+// The old name comes from the exercise doc when it can be read in time, and
+// from the caller's workout copy otherwise. The doc exists only if the old
+// text had a name, as exerciseDocWrites writes it.
 export const updateExercise = async (
   workout: WorkoutDataType,
   updatedExerciseData: ExerciseDataType
@@ -649,7 +682,8 @@ export const updateExercise = async (
 
   const index = workout.exercises.findIndex(ex => ex.id === exerciseID)
   const previous = index >= 0 ? workout.exercises[index] : null
-  const oldName = previous ? normalizeTitle(previous.name || '') : ''
+  const copyName = previous ? normalizeTitle(previous.name || '') : ''
+  const oldName = (await readExerciseName(exerciseDocRef)) ?? copyName
   const updatedExerciseList = workout.exercises.map(ex =>
     ex.id === exerciseID ? updatedExerciseData : ex
   )

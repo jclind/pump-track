@@ -151,6 +151,38 @@ describe('deleteWorkout', () => {
 })
 
 describe('updateExercise', () => {
+  it('takes the old name from the exercise doc when the caller copy is stale', async () => {
+    const [stored] = await importWorkouts([workout('push', ['bench 135 5'])])
+    const id = stored.exercises[0].id
+    // Another device renamed bench to squat; this list still says bench.
+    await updateExercise(stored, parseExercise('squat 135 5', id))
+
+    await updateExercise(stored, parseExercise('row 135 5', id))
+
+    expect(userDoc()!.exerciseTitles).toEqual({ bench: 0, squat: 0, row: 1 })
+  })
+
+  it('saves with the caller copy when the exercise read never answers', async () => {
+    const [stored] = await importWorkouts([workout('push', ['bench 135 5'])])
+    const realGetDoc = fake.module.getDoc
+    fake.module.getDoc = () => new Promise(() => {})
+    vi.useFakeTimers()
+    try {
+      const saving = updateExercise(
+        stored,
+        parseExercise('row 135 5', stored.exercises[0].id)
+      )
+      await vi.advanceTimersByTimeAsync(2000)
+      await saving
+    } finally {
+      vi.useRealTimers()
+      fake.module.getDoc = realGetDoc
+    }
+
+    expect(exerciseDocs()[0].name).toBe('row')
+    expect(userDoc()!.exerciseTitles).toEqual({ bench: 0, row: 1 })
+  })
+
   it('lowercases the name, recomputes maxWeight, and moves the title count', async () => {
     const [stored] = await importWorkouts([workout('push', ['bench 135 5'])])
     const edited = parseExercise(
