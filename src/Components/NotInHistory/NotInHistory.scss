@@ -1,0 +1,9 @@
+@import '../../helpers.scss';
+
+.not-in-history {
+  color: $placeholder-color;
+  font-size: 0.75rem;
+  font-style: italic;
+  line-height: 1.4;
+  text-transform: none;
+}

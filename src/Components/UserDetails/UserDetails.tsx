@@ -1,10 +1,11 @@
 import React, { useState } from 'react'
 import './UserDetails.scss'
-import { AiOutlineQrcode, AiOutlineUser } from 'react-icons/ai'
+import { AiOutlineQrcode } from 'react-icons/ai'
 
 import { UserProfileDataType } from '../../types'
 import FriendQRModal from '../FriendQRModal/FriendQRModal'
 import styles from '../../_exports.module.scss'
+import Avatar from '../Avatar/Avatar'
 import Skeleton from '@mui/material/Skeleton'
 import { useNavigate } from 'react-router-dom'
 
@@ -40,15 +41,13 @@ const UserDetails = ({
             width={100}
             height={100}
           />
-        ) : userData.photoUrl ? (
-          <img
-            src={userData.photoUrl}
-            alt={userData.displayName || 'profile'}
-            className='profile-image'
-          />
         ) : (
           <div className='profile-image'>
-            <AiOutlineUser className='icon' />
+            <Avatar
+              photoUrl={userData.photoUrl}
+              displayName={userData.displayName}
+              username={userData.username}
+            />
           </div>
         )}
         {!userData || loading ? (
