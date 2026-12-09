@@ -1,8 +1,3 @@
-import { getFirestore } from 'firebase-admin/firestore'
-import { getAuth } from 'firebase-admin/auth'
-
-const firestore = getFirestore()
-
 // Names and usernames come from users, so escape them before they go into
 // email HTML.
 const escapeHtml = (value: string | null | undefined) =>
@@ -106,31 +101,3 @@ You are receiving this email because you have a registered account on PumpTrack.
 
   return { subject: copy.subject, html, text }
 }
-
-// Called only after the friend operation has committed. A failed email is
-// logged and never fails the operation.
-export const sendFriendEmail = async (
-  kind: FriendEmailKind,
-  senderUID: string,
-  recipientUID: string,
-  senderUsername: string
-) => {
-  try {
-    const [recipient, sender] = await Promise.all([
-      getAuth().getUser(recipientUID),
-      getAuth().getUser(senderUID),
-    ])
-    if (!recipient.email) return
-    const message = buildFriendEmail(
-      kind,
-      recipient.displayName ?? '',
-      sender.displayName ?? '',
-      senderUsername,
-      sender.photoURL ?? ''
-    )
-    await firestore.collection('mail').add({ to: [recipient.email], message })
-  } catch (error) {
-    console.error(`Error sending friend ${kind} email:`, error)
-  }
-}
-

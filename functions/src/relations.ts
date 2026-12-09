@@ -1,55 +1,21 @@
-import { getFirestore, DocumentSnapshot } from 'firebase-admin/firestore'
+import { getFirestore } from 'firebase-admin/firestore'
 
-const firestore = getFirestore()
+export type FriendsStatusType = 'friends' | 'incoming' | 'outgoing' | 'not_friends'
 
-export const INCOMING_FRIEND_REQUESTS = 'incomingFriendRequests'
-export const OUTGOING_FRIEND_REQUESTS = 'outgoingFriendRequests'
-export const FRIENDS = 'friends'
+// A friendships doc id is the two uids sorted and joined with _.
+export const pairId = (a: string, b: string) => (a < b ? `${a}_${b}` : `${b}_${a}`)
 
-type FriendsStatusType = 'friends' | 'incoming' | 'outgoing' | 'not_friends'
-
-export type FriendsData = {
-  friendUID: string
-  friendUsername: string
-  date: number
-}
-
-export type UserProfileDataType = {
-  createdAt: number
-  displayName: string
-  photoUrl: string
-  username: string
-  totalWorkouts: number
-  totalExercises: number
-  lastActive?: number
-}
-
-export type CombinedFriendsData = FriendsData & UserProfileDataType
-
-export const relationRef = (uid: string, collection: string, otherUID: string) =>
-  firestore.doc(`userProfileData/${uid}/${collection}/${otherUID}`)
-
-export const relationRefs = (currUID: string, friendUID: string) => [
-  relationRef(currUID, FRIENDS, friendUID),
-  relationRef(currUID, OUTGOING_FRIEND_REQUESTS, friendUID),
-  relationRef(currUID, INCOMING_FRIEND_REQUESTS, friendUID),
-]
-
-// Takes the snapshots of relationRefs, in that order.
-export const statusFromSnapshots = (
-  snapshots: DocumentSnapshot[]
-): FriendsStatusType => {
-  const [friends, outgoing, incoming] = snapshots
-  if (friends.exists) return 'friends'
-  if (outgoing.exists) return 'outgoing'
-  if (incoming.exists) return 'incoming'
-  return 'not_friends'
-}
-
+// Reads friendships/{pair} and answers from currUID's side. Writes nothing.
 export const getFriendshipStatusFunc = async (
   currUID: string,
   friendUID: string
-): Promise<FriendsStatusType> =>
-  statusFromSnapshots(
-    await firestore.getAll(...relationRefs(currUID, friendUID))
-  )
+): Promise<FriendsStatusType> => {
+  const snap = await getFirestore().doc(`friendships/${pairId(currUID, friendUID)}`).get()
+  const data = snap.data()
+  if (!data) return 'not_friends'
+  if (data.status === 'accepted') return 'friends'
+  if (data.status === 'pending') {
+    return data.requester === currUID ? 'outgoing' : 'incoming'
+  }
+  return 'not_friends'
+}

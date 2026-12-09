@@ -29,12 +29,16 @@ const h = vi.hoisted(() => {
     const docs = new Map<string, any>()
     const snapshot = (path: string): any => ({
       id: path.split('/').pop(),
-      ref: doc(path),
+      ref: docObj(path),
       // firebase-admin exposes exists as a boolean property, not a method
       exists: docs.has(path),
       data: () => docs.get(path),
     })
-    const doc = (path: string): any => ({
+    const doc = (path: string): any => {
+      h.touches++
+      return docObj(path)
+    }
+    const docObj = (path: string): any => ({
       path,
       id: path.split('/').pop(),
       get: async () => snapshot(path),
@@ -91,7 +95,11 @@ const h = vi.hoisted(() => {
         return { empty: result.length === 0, docs: result }
       },
     })
-    const collection = (path: string) => ({
+    const collection = (path: string) => {
+      h.touches++
+      return collectionObj(path)
+    }
+    const collectionObj = (path: string) => ({
       ...query(path),
       add: async (data: any) => {
         const id = `auto-id-${docs.size}`
@@ -125,9 +133,13 @@ const h = vi.hoisted(() => {
         },
       }
     }
-    const batch = () => writer()
+    const batch = () => {
+      h.touches++
+      return writer()
+    }
     // Single caller only; it doesn't model contention.
     const runTransaction = async (fn: (transaction: any) => Promise<any>) => {
+      h.touches++
       const w = writer()
       const result = await fn({
         get: (refOrQuery: any) => refOrQuery.get(),
@@ -147,6 +159,7 @@ const h = vi.hoisted(() => {
     INCREMENT,
     reads: 0,
     getAllCalls: 0,
+    touches: 0,
     noEmail: new Set<string>(),
   }
   h.store = createFakeFirestore()
@@ -192,14 +205,16 @@ vi.mock(
   '../functions/node_modules/firebase-admin/lib/esm/firestore/index.js',
   () => ({
     getFirestore: () => h.store,
-    FieldValue: { increment: (n: number) => ({ [h.INCREMENT]: n }) },
+    FieldValue: {
+      increment: (n: number) => ({ [h.INCREMENT]: n }),
+      serverTimestamp: () => ({ serverTimestamp: true }),
+    },
   })
 )
 
+import * as functionsIndex from '../functions/src/index'
 import {
-  FRIENDS,
-  INCOMING_FRIEND_REQUESTS,
-  OUTGOING_FRIEND_REQUESTS,
+  REFRESH_MESSAGE,
   acceptFriendRequest as acceptFriendRequestFn,
   addFriend as addFriendFn,
   getFriendshipStatus as getFriendshipStatusFn,
@@ -212,51 +227,59 @@ import {
   updateActivity as updateActivityFn,
   updateTotalWorkoutsAndExercises as updateTotalWorkoutsAndExercisesFn,
 } from '../functions/src/index'
+import { buildFriendEmail } from '../functions/src/email'
 
 // The onCall mock returns the raw (data, context) handler, but the exports
 // are typed as deployed HTTPS functions. Retype them for the tests.
 type Handler = (data: any, context: any) => Promise<any>
 const call = (fn: unknown) => fn as Handler
-const acceptFriendRequest = call(acceptFriendRequestFn)
-const addFriend = call(addFriendFn)
 const getFriendshipStatus = call(getFriendshipStatusFn)
-const getSuggestedFriends = call(getSuggestedFriendsFn)
-const getUsersFriendData = call(getUsersFriendDataFn)
-const removeFriend = call(removeFriendFn)
-const removeIncomingRequest = call(removeIncomingRequestFn)
-const removeOutgoingRequest = call(removeOutgoingRequestFn)
 const setUsername = call(setUsernameFn)
 const updateActivity = call(updateActivityFn)
 const updateTotalWorkoutsAndExercises = call(updateTotalWorkoutsAndExercisesFn)
 
 const CURR = 'curr-uid'
 const FRIEND = 'friend-uid'
+const PAIR = `${CURR}_${FRIEND}`
 const authContext = { auth: { uid: CURR } }
 const otherContext = { auth: { uid: 'other-uid' } }
 
 const setDoc = (path: string, data: any) => h.store.doc(path).set(data)
 const getDocData = (path: string) => h.store.docs.get(path)
 const docExists = (path: string) => h.store.docs.has(path)
-const flush = () => new Promise(resolve => setTimeout(resolve, 0))
-const mailDocs = () =>
-  [...h.store.docs.entries()]
-    .filter(([path]) => path.startsWith('mail/'))
-    .map(([, data]) => data)
+const snapshotStore = () =>
+  JSON.stringify([...h.store.docs.entries()].sort())
 
-// The client sends usernames too. The functions ignore them, so these are
-// deliberately different from the stored ones.
-const friendRequestData = () => ({
-  currUID: CURR,
-  friendUID: FRIEND,
-  currUsername: 'client-curr-name',
-  friendUsername: 'client-friend-name',
-})
+// What a 1.9.2 tab sends to each friend callable.
+const pairData = { currUID: CURR, friendUID: FRIEND }
+const FRIEND_CALLABLES: [string, unknown, unknown][] = [
+  ['addFriend', addFriendFn, { ...pairData, currUsername: 'a', friendUsername: 'b' }],
+  [
+    'acceptFriendRequest',
+    acceptFriendRequestFn,
+    { ...pairData, currUsername: 'a', friendUsername: 'b' },
+  ],
+  ['removeFriend', removeFriendFn, pairData],
+  ['removeIncomingRequest', removeIncomingRequestFn, pairData],
+  ['removeOutgoingRequest', removeOutgoingRequestFn, pairData],
+  ['getSuggestedFriends', getSuggestedFriendsFn, { uid: CURR }],
+  [
+    'getUsersFriendData',
+    getUsersFriendDataFn,
+    { usersFriendList: [{ friendUID: FRIEND, friendUsername: 'b', date: 1 }] },
+  ],
+]
 
-const seedProfiles = () => {
-  setDoc(`userProfileData/${CURR}`, { username: 'curr-name', numFriends: 0 })
-  setDoc(`userProfileData/${FRIEND}`, {
-    username: 'friend-name',
-    numFriends: 0,
+const seedBothModels = () => {
+  setDoc(`userProfileData/${CURR}`, { username: 'curr-name', numFriends: 1 })
+  setDoc(`userProfileData/${FRIEND}`, { username: 'friend-name', numFriends: 1 })
+  setDoc(`userProfileData/${CURR}/friends/${FRIEND}`, { date: 1 })
+  setDoc(`userProfileData/${FRIEND}/friends/${CURR}`, { date: 1 })
+  setDoc(`friendships/${PAIR}`, {
+    users: [CURR, FRIEND],
+    requester: CURR,
+    recipient: FRIEND,
+    status: 'accepted',
   })
 }
 
@@ -265,58 +288,126 @@ beforeEach(() => {
   h.noEmail.clear()
   h.reads = 0
   h.getAllCalls = 0
+  h.touches = 0
+})
+
+describe('friend callables after cutover', () => {
+  it('uses the exact refresh message', () => {
+    expect(REFRESH_MESSAGE).toBe('PumpTrack was updated. Refresh the page.')
+  })
+
+  it.each(FRIEND_CALLABLES)(
+    '%s throws failed-precondition with the refresh message',
+    async (_name, fn, data) => {
+      await expect(call(fn)(data, authContext)).rejects.toMatchObject({
+        code: 'failed-precondition',
+        message: 'PumpTrack was updated. Refresh the page.',
+      })
+    }
+  )
+
+  it.each(FRIEND_CALLABLES)(
+    '%s reads and writes nothing',
+    async (_name, fn, data) => {
+      seedBothModels()
+      const before = snapshotStore()
+      h.touches = 0
+      h.reads = 0
+
+      await expect(call(fn)(data, authContext)).rejects.toBeTruthy()
+
+      expect(h.touches).toBe(0)
+      expect(h.reads).toBe(0)
+      expect(snapshotStore()).toBe(before)
+    }
+  )
+
+  it.each(FRIEND_CALLABLES)(
+    '%s gives a signed-out caller the same message',
+    async (_name, fn, data) => {
+      await expect(call(fn)(data, {})).rejects.toMatchObject({
+        code: 'failed-precondition',
+        message: REFRESH_MESSAGE,
+      })
+    }
+  )
+
+  it.each(FRIEND_CALLABLES)(
+    '%s gives a caller with another uid the same message',
+    async (_name, fn, data) => {
+      await expect(call(fn)(data, otherContext)).rejects.toMatchObject({
+        code: 'failed-precondition',
+        message: REFRESH_MESSAGE,
+      })
+    }
+  )
 })
 
 describe('getFriendshipStatus', () => {
-  it('reports friends when the friends doc exists', async () => {
-    setDoc(`userProfileData/${CURR}/${FRIENDS}/${FRIEND}`, { date: 1 })
+  const pairDoc = (data: Record<string, unknown>) =>
+    setDoc(`friendships/${PAIR}`, { users: [CURR, FRIEND], ...data })
 
-    const status = await getFriendshipStatus(
-      { currUID: CURR, friendUID: FRIEND },
-      authContext
-    )
-    expect(status).toBe('friends')
+  it('reports friends for an accepted pair', async () => {
+    pairDoc({ requester: FRIEND, recipient: CURR, status: 'accepted' })
+    expect(await getFriendshipStatus(pairData, authContext)).toBe('friends')
   })
 
-  it('prefers friends over pending requests in both directions', async () => {
-    setDoc(`userProfileData/${CURR}/${FRIENDS}/${FRIEND}`, {})
-    setDoc(`userProfileData/${CURR}/${OUTGOING_FRIEND_REQUESTS}/${FRIEND}`, {})
-    setDoc(`userProfileData/${CURR}/${INCOMING_FRIEND_REQUESTS}/${FRIEND}`, {})
-
-    const status = await getFriendshipStatus(
-      { currUID: CURR, friendUID: FRIEND },
-      authContext
-    )
-    expect(status).toBe('friends')
+  it('reports friends from the other side too', async () => {
+    pairDoc({ requester: CURR, recipient: FRIEND, status: 'accepted' })
+    expect(
+      await getFriendshipStatus(
+        { currUID: FRIEND, friendUID: CURR },
+        { auth: { uid: FRIEND } }
+      )
+    ).toBe('friends')
   })
 
-  it('reports outgoing before incoming', async () => {
-    setDoc(`userProfileData/${CURR}/${OUTGOING_FRIEND_REQUESTS}/${FRIEND}`, {})
-    setDoc(`userProfileData/${CURR}/${INCOMING_FRIEND_REQUESTS}/${FRIEND}`, {})
-
-    const status = await getFriendshipStatus(
-      { currUID: CURR, friendUID: FRIEND },
-      authContext
-    )
-    expect(status).toBe('outgoing')
+  it('reports outgoing when the caller sent the pending request', async () => {
+    pairDoc({ requester: CURR, recipient: FRIEND, status: 'pending' })
+    expect(await getFriendshipStatus(pairData, authContext)).toBe('outgoing')
   })
 
-  it('reports incoming when only the friend has sent a request', async () => {
-    setDoc(`userProfileData/${CURR}/${INCOMING_FRIEND_REQUESTS}/${FRIEND}`, {})
-
-    const status = await getFriendshipStatus(
-      { currUID: CURR, friendUID: FRIEND },
-      authContext
-    )
-    expect(status).toBe('incoming')
+  it('reports incoming when the friend sent the pending request', async () => {
+    pairDoc({ requester: FRIEND, recipient: CURR, status: 'pending' })
+    expect(await getFriendshipStatus(pairData, authContext)).toBe('incoming')
   })
 
-  it('reports not_friends when no relation docs exist', async () => {
-    const status = await getFriendshipStatus(
-      { currUID: CURR, friendUID: FRIEND },
-      authContext
-    )
-    expect(status).toBe('not_friends')
+  it('reports not_friends when there is no pair doc', async () => {
+    expect(await getFriendshipStatus(pairData, authContext)).toBe('not_friends')
+  })
+
+  it('ignores the old friends and request subcollections', async () => {
+    setDoc(`userProfileData/${CURR}/friends/${FRIEND}`, {})
+    setDoc(`userProfileData/${CURR}/outgoingFriendRequests/${FRIEND}`, {})
+    setDoc(`userProfileData/${CURR}/incomingFriendRequests/${FRIEND}`, {})
+    expect(await getFriendshipStatus(pairData, authContext)).toBe('not_friends')
+  })
+
+  it('reports not_friends for a status it does not know', async () => {
+    pairDoc({ requester: CURR, recipient: FRIEND, status: 'blocked' })
+    expect(await getFriendshipStatus(pairData, authContext)).toBe('not_friends')
+  })
+
+  it('finds the pair doc whichever uid sorts first', async () => {
+    setDoc('friendships/a-uid_z-uid', {
+      users: ['a-uid', 'z-uid'],
+      requester: 'a-uid',
+      recipient: 'z-uid',
+      status: 'pending',
+    })
+    expect(
+      await getFriendshipStatus(
+        { currUID: 'z-uid', friendUID: 'a-uid' },
+        { auth: { uid: 'z-uid' } }
+      )
+    ).toBe('incoming')
+  })
+
+  it('writes nothing', async () => {
+    seedBothModels()
+    const before = snapshotStore()
+    await getFriendshipStatus(pairData, authContext)
+    expect(snapshotStore()).toBe(before)
   })
 
   it('rejects when the uids are missing', async () => {
@@ -324,605 +415,165 @@ describe('getFriendshipStatus', () => {
       getFriendshipStatus({ currUID: CURR }, authContext)
     ).rejects.toMatchObject({ code: 'invalid-argument' })
   })
-})
 
-describe('addFriend', () => {
-  it('creates an outgoing request for the caller and an incoming one for the friend', async () => {
-    seedProfiles()
-
-    await addFriend(friendRequestData(), authContext)
-
-    expect(
-      getDocData(`userProfileData/${CURR}/${OUTGOING_FRIEND_REQUESTS}/${FRIEND}`)
-    ).toEqual({
-      friendUID: FRIEND,
-      friendUsername: 'friend-name',
-      date: expect.any(Number),
-    })
-    expect(
-      getDocData(`userProfileData/${FRIEND}/${INCOMING_FRIEND_REQUESTS}/${CURR}`)
-    ).toEqual({
-      friendUID: CURR,
-      friendUsername: 'curr-name',
-      date: expect.any(Number),
-    })
-  })
-
-  it('falls back to the usernames collection when the profile has no username', async () => {
-    setDoc(`userProfileData/${CURR}`, {})
-    setDoc(`userProfileData/${FRIEND}`, {})
-    setDoc('usernames/curr-from-index', { uid: CURR })
-    setDoc('usernames/friend-from-index', { uid: FRIEND })
-
-    await addFriend(friendRequestData(), authContext)
-
-    expect(
-      getDocData(`userProfileData/${CURR}/${OUTGOING_FRIEND_REQUESTS}/${FRIEND}`)
-        .friendUsername
-    ).toBe('friend-from-index')
-    expect(
-      getDocData(`userProfileData/${FRIEND}/${INCOMING_FRIEND_REQUESTS}/${CURR}`)
-        .friendUsername
-    ).toBe('curr-from-index')
-  })
-
-  it('still accepts a request without the client usernames', async () => {
-    seedProfiles()
-
-    await addFriend({ currUID: CURR, friendUID: FRIEND }, authContext)
-
-    expect(
-      docExists(`userProfileData/${CURR}/${OUTGOING_FRIEND_REQUESTS}/${FRIEND}`)
-    ).toBe(true)
-  })
-
-  it('emails the friend once, with the stored username', async () => {
-    seedProfiles()
-
-    await addFriend(friendRequestData(), authContext)
-
-    const mails = mailDocs()
-    expect(mails).toHaveLength(1)
-    expect(mails[0].to).toEqual(['friend-uid@example.com'])
-    expect(mails[0].message.subject).toBe('New Friend Request')
-    expect(mails[0].message.html).toContain('display-friend-uid')
-    expect(mails[0].message.html).toContain('@curr-name')
-    expect(mails[0].message.html).not.toContain('client-curr-name')
-  })
-
-  it('sends one request email when a request is sent, cancelled and sent again', async () => {
-    seedProfiles()
-
-    await addFriend(friendRequestData(), authContext)
-    await removeOutgoingRequest({ currUID: CURR, friendUID: FRIEND }, authContext)
-    await addFriend(friendRequestData(), authContext)
-
-    expect(mailDocs()).toHaveLength(1)
-    expect(
-      docExists(`userProfileData/${FRIEND}/${INCOMING_FRIEND_REQUESTS}/${CURR}`)
-    ).toBe(true)
-  })
-
-  it('skips the email when the friend has no email address', async () => {
-    seedProfiles()
-    h.noEmail.add(FRIEND)
-
-    await addFriend(friendRequestData(), authContext)
-
-    expect(mailDocs()).toHaveLength(0)
-    expect(
-      docExists(`userProfileData/${FRIEND}/${INCOMING_FRIEND_REQUESTS}/${CURR}`)
-    ).toBe(true)
-  })
-
-  it('refuses to friend yourself', async () => {
-    seedProfiles()
-
+  it('rejects a uid with a slash', async () => {
     await expect(
-      addFriend({ ...friendRequestData(), friendUID: CURR }, authContext)
+      getFriendshipStatus({ currUID: CURR, friendUID: 'a/b' }, authContext)
     ).rejects.toMatchObject({ code: 'invalid-argument' })
-    expect(h.store.docs.size).toBe(2)
   })
 
-  it.each([['a/b'], [''], [42], ['x'.repeat(129)]])(
-    'rejects the friendUID %j',
-    async friendUID => {
-      await expect(
-        addFriend({ ...friendRequestData(), friendUID }, authContext)
-      ).rejects.toMatchObject({ code: 'invalid-argument' })
-      expect(h.store.docs.size).toBe(0)
-    }
-  )
-
-  it('refuses a friend with no profile', async () => {
-    setDoc(`userProfileData/${CURR}`, { username: 'curr-name' })
-
+  it('rejects a uid that is not the caller', async () => {
     await expect(
-      addFriend(friendRequestData(), authContext)
-    ).rejects.toMatchObject({ code: 'not-found' })
-    expect(
-      docExists(`userProfileData/${CURR}/${OUTGOING_FRIEND_REQUESTS}/${FRIEND}`)
-    ).toBe(false)
-    expect(mailDocs()).toHaveLength(0)
-  })
-
-  it('refuses when the users are already friends', async () => {
-    seedProfiles()
-    setDoc(`userProfileData/${CURR}/${FRIENDS}/${FRIEND}`, {})
-
-    await expect(addFriend(friendRequestData(), authContext)).rejects.toMatchObject(
-      { code: 'failed-precondition' }
-    )
-    expect(
-      docExists(`userProfileData/${CURR}/${OUTGOING_FRIEND_REQUESTS}/${FRIEND}`)
-    ).toBe(false)
-  })
-
-  it('refuses when a request is already pending, and sends no email', async () => {
-    seedProfiles()
-    setDoc(`userProfileData/${CURR}/${OUTGOING_FRIEND_REQUESTS}/${FRIEND}`, {})
-
-    await expect(addFriend(friendRequestData(), authContext)).rejects.toMatchObject(
-      { code: 'failed-precondition' }
-    )
-    expect(
-      docExists(`userProfileData/${FRIEND}/${INCOMING_FRIEND_REQUESTS}/${CURR}`)
-    ).toBe(false)
-    expect(mailDocs()).toHaveLength(0)
-  })
-
-  it('refuses when the friend already sent the caller a request', async () => {
-    seedProfiles()
-    setDoc(`userProfileData/${CURR}/${INCOMING_FRIEND_REQUESTS}/${FRIEND}`, {})
-
-    await expect(addFriend(friendRequestData(), authContext)).rejects.toMatchObject(
-      { code: 'failed-precondition' }
-    )
-    expect(
-      docExists(`userProfileData/${CURR}/${OUTGOING_FRIEND_REQUESTS}/${FRIEND}`)
-    ).toBe(false)
-  })
-})
-
-describe('acceptFriendRequest', () => {
-  const seedPendingRequest = () => {
-    setDoc(`userProfileData/${CURR}/${INCOMING_FRIEND_REQUESTS}/${FRIEND}`, {})
-    setDoc(`userProfileData/${FRIEND}/${OUTGOING_FRIEND_REQUESTS}/${CURR}`, {})
-    setDoc(`userProfileData/${CURR}`, { username: 'curr-name', numFriends: 2 })
-    setDoc(`userProfileData/${FRIEND}`, {
-      username: 'friend-name',
-      numFriends: 0,
-    })
-  }
-
-  it('moves the request to friendship on both sides and bumps counts', async () => {
-    seedPendingRequest()
-
-    await acceptFriendRequest(friendRequestData(), authContext)
-
-    expect(getDocData(`userProfileData/${CURR}/${FRIENDS}/${FRIEND}`)).toEqual({
-      friendUID: FRIEND,
-      friendUsername: 'friend-name',
-      date: expect.any(Number),
-    })
-    expect(getDocData(`userProfileData/${FRIEND}/${FRIENDS}/${CURR}`)).toEqual({
-      friendUID: CURR,
-      friendUsername: 'curr-name',
-      date: expect.any(Number),
-    })
-    expect(getDocData(`userProfileData/${CURR}`).numFriends).toBe(3)
-    expect(getDocData(`userProfileData/${FRIEND}`).numFriends).toBe(1)
-    expect(
-      docExists(`userProfileData/${CURR}/${INCOMING_FRIEND_REQUESTS}/${FRIEND}`)
-    ).toBe(false)
-    expect(
-      docExists(`userProfileData/${FRIEND}/${OUTGOING_FRIEND_REQUESTS}/${CURR}`)
-    ).toBe(false)
-  })
-
-  it('emails the requester once with the accepted wording', async () => {
-    seedPendingRequest()
-
-    await acceptFriendRequest(friendRequestData(), authContext)
-
-    const mails = mailDocs()
-    expect(mails).toHaveLength(1)
-    expect(mails[0].to).toEqual(['friend-uid@example.com'])
-    expect(mails[0].message.subject).toBe('Friend Request Accepted')
-    expect(mails[0].message.html).toContain(
-      'display-curr-uid accepted your friend request'
-    )
-    expect(mails[0].message.html).not.toContain('You have received')
-    expect(mails[0].message.text).toContain('@curr-name')
-  })
-
-  it('a second accept fails and does not count twice', async () => {
-    seedPendingRequest()
-
-    await acceptFriendRequest(friendRequestData(), authContext)
-    await expect(
-      acceptFriendRequest(friendRequestData(), authContext)
-    ).rejects.toMatchObject({ code: 'failed-precondition' })
-
-    expect(getDocData(`userProfileData/${CURR}`).numFriends).toBe(3)
-    expect(getDocData(`userProfileData/${FRIEND}`).numFriends).toBe(1)
-    expect(mailDocs()).toHaveLength(1)
-  })
-
-  it('refuses when no request was incoming', async () => {
-    await expect(
-      acceptFriendRequest(friendRequestData(), authContext)
-    ).rejects.toMatchObject({ code: 'failed-precondition' })
-    expect(docExists(`userProfileData/${CURR}/${FRIENDS}/${FRIEND}`)).toBe(
-      false
-    )
-  })
-
-  it('refuses to accept yourself', async () => {
-    setDoc(`userProfileData/${CURR}/${INCOMING_FRIEND_REQUESTS}/${CURR}`, {})
-
-    await expect(
-      acceptFriendRequest({ ...friendRequestData(), friendUID: CURR }, authContext)
-    ).rejects.toMatchObject({ code: 'invalid-argument' })
-    expect(docExists(`userProfileData/${CURR}/${FRIENDS}/${CURR}`)).toBe(false)
-  })
-
-  it('refuses when the users are already friends', async () => {
-    setDoc(`userProfileData/${CURR}/${FRIENDS}/${FRIEND}`, {})
-
-    await expect(
-      acceptFriendRequest(friendRequestData(), authContext)
-    ).rejects.toMatchObject({ code: 'failed-precondition' })
-  })
-})
-
-describe('removeFriend', () => {
-  const seedFriendship = () => {
-    setDoc(`userProfileData/${CURR}/${FRIENDS}/${FRIEND}`, {})
-    setDoc(`userProfileData/${FRIEND}/${FRIENDS}/${CURR}`, {})
-    setDoc(`userProfileData/${CURR}`, { numFriends: 1 })
-    setDoc(`userProfileData/${FRIEND}`, { numFriends: 1 })
-  }
-
-  it('deletes the friendship on both sides and decrements counts', async () => {
-    seedFriendship()
-
-    await removeFriend({ currUID: CURR, friendUID: FRIEND }, authContext)
-
-    expect(docExists(`userProfileData/${CURR}/${FRIENDS}/${FRIEND}`)).toBe(
-      false
-    )
-    expect(docExists(`userProfileData/${FRIEND}/${FRIENDS}/${CURR}`)).toBe(
-      false
-    )
-    expect(getDocData(`userProfileData/${CURR}`).numFriends).toBe(0)
-    expect(getDocData(`userProfileData/${FRIEND}`).numFriends).toBe(0)
-  })
-
-  it('refuses when the users are not friends', async () => {
-    await expect(
-      removeFriend({ currUID: CURR, friendUID: FRIEND }, authContext)
-    ).rejects.toMatchObject({ code: 'failed-precondition' })
-  })
-
-  it('checks sign-in first, then arguments, then the caller', async () => {
-    await expect(removeFriend({}, {})).rejects.toMatchObject({
-      code: 'unauthenticated',
-    })
-    await expect(
-      removeFriend({ currUID: CURR }, authContext)
-    ).rejects.toMatchObject({ code: 'invalid-argument' })
-    await expect(
-      removeFriend({ currUID: CURR, friendUID: FRIEND }, otherContext)
+      getFriendshipStatus(pairData, otherContext)
     ).rejects.toMatchObject({ code: 'permission-denied' })
   })
-})
 
-describe('removing requests', () => {
-  it('removeIncomingRequest deletes both sides', async () => {
-    setDoc(`userProfileData/${CURR}/${INCOMING_FRIEND_REQUESTS}/${FRIEND}`, {})
-    setDoc(`userProfileData/${FRIEND}/${OUTGOING_FRIEND_REQUESTS}/${CURR}`, {})
-
-    await removeIncomingRequest({ currUID: CURR, friendUID: FRIEND }, authContext)
-
-    expect(h.store.docs.size).toBe(0)
-  })
-
-  it('removeOutgoingRequest deletes both sides', async () => {
-    setDoc(`userProfileData/${CURR}/${OUTGOING_FRIEND_REQUESTS}/${FRIEND}`, {})
-    setDoc(`userProfileData/${FRIEND}/${INCOMING_FRIEND_REQUESTS}/${CURR}`, {})
-
-    await removeOutgoingRequest({ currUID: CURR, friendUID: FRIEND }, authContext)
-
-    expect(h.store.docs.size).toBe(0)
-  })
-
-  it('removeOutgoingRequest rejects a uid with a slash', async () => {
-    await expect(
-      removeOutgoingRequest({ currUID: CURR, friendUID: 'x/y' }, authContext)
-    ).rejects.toMatchObject({ code: 'invalid-argument' })
-  })
-})
-
-describe('updateTotalWorkoutsAndExercises', () => {
-  it('increments the stored totals by the given amounts', async () => {
-    setDoc(`userProfileData/${CURR}`, {
-      totalWorkouts: 2,
-      totalExercises: 10,
+  it('rejects a signed-out caller', async () => {
+    await expect(getFriendshipStatus(pairData, {})).rejects.toMatchObject({
+      code: 'unauthenticated',
     })
-
-    await updateTotalWorkoutsAndExercises(
-      { uid: CURR, numWorkouts: 1, numExercises: 3 },
-      authContext
-    )
-
-    expect(getDocData(`userProfileData/${CURR}`)).toMatchObject({
-      totalWorkouts: 3,
-      totalExercises: 13,
-    })
-  })
-
-  it('clamps and truncates the reported amounts', async () => {
-    setDoc(`userProfileData/${CURR}`, { totalWorkouts: 0, totalExercises: 0 })
-
-    await updateTotalWorkoutsAndExercises(
-      { uid: CURR, numWorkouts: 1e9, numExercises: -2.7 },
-      authContext
-    )
-    await updateTotalWorkoutsAndExercises(
-      { uid: CURR, numWorkouts: 'abc', numExercises: Infinity },
-      authContext
-    )
-
-    expect(getDocData(`userProfileData/${CURR}`)).toMatchObject({
-      totalWorkouts: 1000,
-      totalExercises: -2,
-    })
-  })
-
-  it('does not throw or create a profile when there is none', async () => {
-    await updateTotalWorkoutsAndExercises(
-      { uid: CURR, numWorkouts: 1, numExercises: 1 },
-      authContext
-    )
-    expect(docExists(`userProfileData/${CURR}`)).toBe(false)
   })
 })
 
 describe('updateActivity', () => {
-  it('writes lastActive', async () => {
+  it('writes lastActive and lastActiveAt', async () => {
     setDoc(`userProfileData/${CURR}`, { lastActive: 1 })
 
     await updateActivity({ uid: CURR }, authContext)
 
-    expect(getDocData(`userProfileData/${CURR}`).lastActive).toBeGreaterThan(1)
+    const data = getDocData(`userProfileData/${CURR}`)
+    expect(data.lastActive).toBeGreaterThan(1)
+    expect(data.lastActiveAt).toEqual({ serverTimestamp: true })
+  })
+
+  it('keeps the other profile fields', async () => {
+    setDoc(`userProfileData/${CURR}`, { lastActive: 1, username: 'curr-name' })
+    await updateActivity({ uid: CURR }, authContext)
+    expect(getDocData(`userProfileData/${CURR}`).username).toBe('curr-name')
   })
 
   it('does not throw or create a profile when there is none', async () => {
     await updateActivity({ uid: CURR }, authContext)
     expect(docExists(`userProfileData/${CURR}`)).toBe(false)
   })
-})
 
-describe('getSuggestedFriends', () => {
-  const seedUsers = (count: number) => {
-    for (let i = 0; i < count; i++) {
-      setDoc(`userProfileData/user-${i}`, {
-        username: `user-${i}`,
-        displayName: `User ${i}`,
-        photoUrl: '',
-        createdAt: 1,
-        totalWorkouts: 0,
-        totalExercises: 0,
-        lastActive: 1000 - i,
-        numFriends: 3,
-      })
-    }
-  }
-
-  it('skips the caller and anyone with a relation, and returns public fields', async () => {
-    seedUsers(10)
-    setDoc(`userProfileData/${CURR}`, { username: 'curr', lastActive: 5000 })
-    setDoc(`userProfileData/${CURR}/${FRIENDS}/user-0`, {})
-    setDoc(`userProfileData/${CURR}/${OUTGOING_FRIEND_REQUESTS}/user-1`, {})
-    setDoc(`userProfileData/${CURR}/${INCOMING_FRIEND_REQUESTS}/user-2`, {})
-
-    const result = await getSuggestedFriends({ uid: CURR }, authContext)
-
-    expect(result.map((u: any) => u.username)).toEqual([
-      'user-3',
-      'user-4',
-      'user-5',
-      'user-6',
-      'user-7',
-      'user-8',
-    ])
-    expect(Object.keys(result[0]).sort()).toEqual(
-      [
-        'createdAt',
-        'displayName',
-        'lastActive',
-        'photoUrl',
-        'totalExercises',
-        'totalWorkouts',
-        'username',
-      ].sort()
-    )
+  it('rejects a uid that is not the caller', async () => {
+    await expect(
+      updateActivity({ uid: CURR }, otherContext)
+    ).rejects.toMatchObject({ code: 'permission-denied' })
   })
 
-  it('stops after scanning 60 profiles', async () => {
-    seedUsers(100)
-    for (let i = 0; i < 100; i++) {
-      setDoc(`userProfileData/${CURR}/${FRIENDS}/user-${i}`, {})
-    }
-
-    const result = await getSuggestedFriends({ uid: CURR }, authContext)
-
-    expect(result).toEqual([])
-    // 3 pages of 20 profiles, one getAll per page
-    expect(h.getAllCalls).toBe(3)
-    expect(h.reads).toBe(60 + 60 * 3)
-  })
-})
-
-describe('getUsersFriendData', () => {
-  it('combines the entries with public profile fields and drops missing profiles', async () => {
-    setDoc(`userProfileData/${FRIEND}`, {
-      username: 'friend-name',
-      displayName: 'Friend',
-      numFriends: 4,
+  it('rejects a signed-out caller', async () => {
+    await expect(updateActivity({ uid: CURR }, {})).rejects.toMatchObject({
+      code: 'unauthenticated',
     })
+  })
+})
 
-    const result = await getUsersFriendData(
-      {
-        usersFriendList: [
-          { friendUID: FRIEND, friendUsername: 'friend-name', date: 1 },
-          { friendUID: 'gone-uid', friendUsername: 'gone', date: 2 },
-        ],
-      },
+describe('updateTotalWorkoutsAndExercises', () => {
+  it('writes nothing to an existing profile', async () => {
+    setDoc(`userProfileData/${CURR}`, { totalWorkouts: 3, totalExercises: 9 })
+    const before = snapshotStore()
+
+    await updateTotalWorkoutsAndExercises(
+      { uid: CURR, numWorkouts: 1, numExercises: 4 },
       authContext
     )
 
-    expect(result).toHaveLength(1)
-    expect(result[0]).toMatchObject({
-      friendUID: FRIEND,
-      friendUsername: 'friend-name',
-      date: 1,
-      username: 'friend-name',
-      displayName: 'Friend',
-    })
-    expect(result[0]).not.toHaveProperty('numFriends')
-    expect(h.getAllCalls).toBe(1)
+    expect(snapshotStore()).toBe(before)
   })
 
-  it('returns an empty list for an empty input', async () => {
-    expect(
-      await getUsersFriendData({ usersFriendList: [] }, authContext)
-    ).toEqual([])
-  })
-
-  it.each([
-    ['too many entries', Array(51).fill({ friendUID: FRIEND })],
-    ['a slash uid', [{ friendUID: 'a/b' }]],
-    ['a missing uid', [{}]],
-    ['not a list', 'nope'],
-  ])('rejects %s', async (_name, usersFriendList) => {
-    await expect(
-      getUsersFriendData({ usersFriendList }, authContext)
-    ).rejects.toMatchObject({ code: 'invalid-argument' })
-  })
-})
-
-describe('caller checks', () => {
-  it.each([
-    ['addFriend', () => addFriend(friendRequestData(), otherContext)],
-    [
-      'acceptFriendRequest',
-      () => acceptFriendRequest(friendRequestData(), otherContext),
-    ],
-    [
-      'getFriendshipStatus',
-      () =>
-        getFriendshipStatus({ currUID: CURR, friendUID: FRIEND }, otherContext),
-    ],
-    [
-      'removeFriend',
-      () => removeFriend({ currUID: CURR, friendUID: FRIEND }, otherContext),
-    ],
-    [
-      'removeIncomingRequest',
-      () =>
-        removeIncomingRequest({ currUID: CURR, friendUID: FRIEND }, otherContext),
-    ],
-    ['getSuggestedFriends', () => getSuggestedFriends({ uid: CURR }, otherContext)],
-  ])('%s rejects a uid that is not the caller', async (_name, run) => {
-    await expect(run()).rejects.toMatchObject({ code: 'permission-denied' })
-  })
-
-  it('addFriend writes nothing for a uid that is not the caller', async () => {
-    await expect(
-      addFriend(friendRequestData(), otherContext)
-    ).rejects.toBeTruthy()
+  it('does not create a profile when there is none', async () => {
+    await updateTotalWorkoutsAndExercises(
+      { uid: CURR, numWorkouts: 1, numExercises: 4 },
+      authContext
+    )
     expect(h.store.docs.size).toBe(0)
   })
 
-  it('acceptFriendRequest writes nothing for a uid that is not the caller', async () => {
-    setDoc(`userProfileData/${CURR}/${INCOMING_FRIEND_REQUESTS}/${FRIEND}`, {})
-
-    await expect(
-      acceptFriendRequest(friendRequestData(), otherContext)
-    ).rejects.toBeTruthy()
-    expect(docExists(`userProfileData/${CURR}/${FRIENDS}/${FRIEND}`)).toBe(
-      false
+  it('touches no doc', async () => {
+    await updateTotalWorkoutsAndExercises(
+      { uid: CURR, numWorkouts: -2, numExercises: 1e9 },
+      authContext
     )
+    expect(h.touches).toBe(0)
   })
 
-  it('getUsersFriendData rejects a signed-out caller', async () => {
+  it('resolves for a signed-out caller, since it does nothing', async () => {
     await expect(
-      getUsersFriendData({ usersFriendList: [] }, {})
-    ).rejects.toMatchObject({ code: 'unauthenticated' })
-  })
-})
-
-describe('friend email html', () => {
-  it('escapes the stored username', async () => {
-    setDoc(`userProfileData/${CURR}`, { username: '<b>x</b>"' })
-    setDoc(`userProfileData/${FRIEND}`, { username: 'friend-name' })
-
-    await addFriend(friendRequestData(), authContext)
-
-    const html = mailDocs()[0].message.html as string
-    expect(html).not.toContain('<b>x</b>')
-    expect(html).toContain('@&lt;b&gt;x&lt;/b&gt;&quot;')
-    expect(html).toContain(
-      'href="https://pumptrack.netlify.app/user/%3Cb%3Ex%3C%2Fb%3E%22"'
-    )
+      updateTotalWorkoutsAndExercises({ uid: CURR, numWorkouts: 1 }, {})
+    ).resolves.toBeUndefined()
   })
 })
 
 describe('setUsername', () => {
-  it('claims a free username for the caller', async () => {
+  it('claims a free username for a new user', async () => {
     await setUsername({ username: 'new-name' }, authContext)
-    await flush()
-
     expect(getDocData('usernames/new-name')).toEqual({ uid: CURR })
   })
 
-  it("releases the caller's old username", async () => {
+  it('refuses a caller who has a profile and writes nothing', async () => {
+    setDoc(`userProfileData/${CURR}`, { username: 'old-name' })
     setDoc('usernames/old-name', { uid: CURR })
-    setDoc('usernames/someone-else', { uid: FRIEND })
 
-    await setUsername({ username: 'new-name' }, authContext)
-    await flush()
-
-    expect(docExists('usernames/old-name')).toBe(false)
-    expect(getDocData('usernames/new-name')).toEqual({ uid: CURR })
-    expect(getDocData('usernames/someone-else')).toEqual({ uid: FRIEND })
+    await expect(
+      setUsername({ username: 'new-name' }, authContext)
+    ).rejects.toMatchObject({ code: 'failed-precondition' })
+    expect(docExists('usernames/new-name')).toBe(false)
+    expect(getDocData('usernames/old-name')).toEqual({ uid: CURR })
   })
 
-  it("refuses a username someone else holds and changes nothing", async () => {
+  it('refuses a caller with a profile even when they own no name', async () => {
+    setDoc(`userProfileData/${CURR}`, { username: '' })
+    await expect(
+      setUsername({ username: 'new-name' }, authContext)
+    ).rejects.toMatchObject({ code: 'failed-precondition' })
+    expect(docExists('usernames/new-name')).toBe(false)
+  })
+
+  it('refuses a caller who owns another name and changes nothing', async () => {
+    setDoc('usernames/old-name', { uid: CURR })
+
+    await expect(
+      setUsername({ username: 'new-name' }, authContext)
+    ).rejects.toMatchObject({ code: 'failed-precondition' })
+    expect(docExists('usernames/new-name')).toBe(false)
+    expect(getDocData('usernames/old-name')).toEqual({ uid: CURR })
+  })
+
+  it("succeeds on a retry of the caller's own name", async () => {
+    setDoc('usernames/mine', { uid: CURR })
+    await setUsername({ username: 'mine' }, authContext)
+    expect(getDocData('usernames/mine')).toEqual({ uid: CURR })
+    expect(h.store.docs.size).toBe(1)
+  })
+
+  it("succeeds on a retry of the caller's own name after the profile exists", async () => {
+    setDoc('usernames/mine', { uid: CURR })
+    setDoc(`userProfileData/${CURR}`, { username: 'mine' })
+    const before = snapshotStore()
+    await setUsername({ username: 'mine' }, authContext)
+    expect(snapshotStore()).toBe(before)
+  })
+
+  it('refuses a username someone else holds and changes nothing', async () => {
     setDoc('usernames/taken', { uid: FRIEND })
-    setDoc('usernames/old-name', { uid: CURR })
 
     await expect(
       setUsername({ username: 'taken' }, authContext)
     ).rejects.toMatchObject({ code: 'already-exists' })
     expect(getDocData('usernames/taken')).toEqual({ uid: FRIEND })
-    expect(getDocData('usernames/old-name')).toEqual({ uid: CURR })
+    expect(h.store.docs.size).toBe(1)
   })
 
-  it('does nothing when the caller already holds the username', async () => {
-    setDoc('usernames/mine', { uid: CURR })
-
-    await setUsername({ username: 'mine' }, authContext)
-
-    expect(getDocData('usernames/mine')).toEqual({ uid: CURR })
+  it("never releases another user's name", async () => {
+    setDoc('usernames/someone-else', { uid: FRIEND })
+    await setUsername({ username: 'new-name' }, authContext)
+    expect(getDocData('usernames/someone-else')).toEqual({ uid: FRIEND })
   })
 
   it('takes the uid from the sign-in, not the payload', async () => {
     await setUsername({ username: 'new-name', uid: FRIEND }, authContext)
-    await flush()
-
     expect(getDocData('usernames/new-name')).toEqual({ uid: CURR })
   })
 
@@ -941,4 +592,35 @@ describe('setUsername', () => {
       expect(h.store.docs.size).toBe(0)
     }
   )
+})
+
+describe('exports', () => {
+  it('still exports every 1.9.x callable under its v1 name', () => {
+    for (const name of [
+      'addFriend',
+      'acceptFriendRequest',
+      'removeFriend',
+      'removeIncomingRequest',
+      'removeOutgoingRequest',
+      'getSuggestedFriends',
+      'getUsersFriendData',
+      'getFriendshipStatus',
+      'setUsername',
+      'updateActivity',
+      'updateTotalWorkoutsAndExercises',
+    ]) {
+      expect(functionsIndex).toHaveProperty(name)
+    }
+  })
+})
+
+describe('friend email html', () => {
+  it('escapes the username', () => {
+    const { html } = buildFriendEmail('request', 'Rec', 'Sender', '<b>x</b>"', '')
+    expect(html).not.toContain('<b>x</b>')
+    expect(html).toContain('@&lt;b&gt;x&lt;/b&gt;&quot;')
+    expect(html).toContain(
+      'href="https://pumptrack.netlify.app/user/%3Cb%3Ex%3C%2Fb%3E%22"'
+    )
+  })
 })
