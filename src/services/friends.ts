@@ -125,20 +125,23 @@ const setState = (next: FriendshipsState) => {
 
 // Points the store at a user. A new uid, or null on sign-out, drops the old
 // listener and every cached pair and profile first, so one user's friends
-// never show for another.
+// never show for another. The same uid with no listener (it failed) only
+// restarts the listener and keeps the lists already shown.
 export const setFriendshipsUser = (uid: string | null) => {
   if (state.uid === uid && (uid === null || stopSnapshot)) return
   stopSnapshot?.()
   stopSnapshot = null
-  profileCache = new Map()
-  setState(emptyState(uid))
+  if (state.uid !== uid) {
+    profileCache = new Map()
+    setState(emptyState(uid))
+  }
   if (!uid) return
 
   const q = query(
     collection(db, 'friendships'),
     where('users', 'array-contains', uid)
   )
-  stopSnapshot = onSnapshot(
+  const stop = onSnapshot(
     q,
     snapshot => {
       // A late snapshot from a listener we already dropped.
@@ -162,9 +165,13 @@ export const setFriendshipsUser = (uid: string | null) => {
     error => {
       if (state.uid !== uid) return
       console.log(error)
+      // Firestore ends a listener after an error. Forget it so the next
+      // subscribe or setFriendshipsUser for this uid starts a new one.
+      if (stopSnapshot === stop) stopSnapshot = null
       setState({ ...state, ready: true, error: friendErrorMessage(error) })
     }
   )
+  stopSnapshot = stop
 }
 
 const ensureStarted = () => {
@@ -186,6 +193,8 @@ export const resetFriendshipsStore = () => {
 
 export const subscribeFriendships = (fn: () => void) => {
   ensureStarted()
+  // Restart a listener that ended with an error.
+  if (state.uid && !stopSnapshot) setFriendshipsUser(state.uid)
   subscribers.add(fn)
   return () => {
     subscribers.delete(fn)

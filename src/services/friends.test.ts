@@ -338,6 +338,36 @@ describe('listener store', () => {
     h.listeners[0].error(coded('unavailable'))
     expect(getFriendshipsState().error).toBe(OFFLINE)
   })
+
+  it('restarts a failed listener on the next subscribe and keeps the lists', () => {
+    setFriendshipsUser('me')
+    push([pair('me', 'a', 'accepted')])
+    h.listeners[0].error(coded('unavailable'))
+    expect(live()).toHaveLength(1) // the mock doesn't stop it; Firestore does
+    h.listeners[0].stopped = true
+    subscribeFriendships(() => {})
+    expect(live().map(l => l.uid)).toEqual(['me'])
+    expect(getFriendshipsState().friends.map(p => p.other)).toEqual(['a'])
+    push([pair('me', 'a', 'accepted'), pair('me', 'b', 'accepted')])
+    expect(getFriendshipsState().friends).toHaveLength(2)
+    expect(getFriendshipsState().error).toBeNull()
+  })
+
+  it('restarts a failed listener when the same user is set again', () => {
+    setFriendshipsUser('me')
+    push([pair('me', 'a', 'accepted')])
+    h.listeners[0].error(coded('unavailable'))
+    h.listeners[0].stopped = true
+    setFriendshipsUser('me')
+    expect(live().map(l => l.uid)).toEqual(['me'])
+    expect(getFriendshipsState().friends.map(p => p.other)).toEqual(['a'])
+  })
+
+  it('a healthy listener is not restarted by a subscribe', () => {
+    setFriendshipsUser('me')
+    subscribeFriendships(() => {})
+    expect(h.listeners).toHaveLength(1)
+  })
 })
 
 describe('reads', () => {
