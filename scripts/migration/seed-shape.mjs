@@ -1,7 +1,8 @@
 // Seeds the emulator with prod-shaped data, including every odd state the
 // backend overhaul plan (§5.2) lists and the half-written ones 1.9.x
 // callables can leave. Emulator only. Run on an empty emulator.
-import { init, OLD } from './lib.mjs'
+import { init, OLD, isProd, die } from './lib.mjs'
+if (isProd) die('seed-shape.mjs is emulator only')
 const { db } = init({ writes: true })
 const DAY = 86400000
 const T0 = Date.UTC(2026, 0, 1)

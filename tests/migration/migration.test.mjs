@@ -330,6 +330,14 @@ test('--prod refuses to write without a fresh backup', () => {
   assert.match(r.stderr, /need --backup/)
 })
 
+test('seed-shape.mjs refuses --prod', () => {
+  const env = { ...process.env }
+  delete env.FIRESTORE_EMULATOR_HOST
+  const r = spawnSync(process.execPath, ['scripts/migration/seed-shape.mjs', '--prod', '--project', 'demo-pump-track'], { cwd: ROOT, encoding: 'utf8', env })
+  assert.equal(r.status, 2)
+  assert.match(r.stderr, /emulator only/)
+})
+
 test('backup, load-backup, and restore round trip', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pump-backup-'))
   try {
