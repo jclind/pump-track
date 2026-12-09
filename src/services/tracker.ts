@@ -33,7 +33,7 @@ import { updateUserActivity } from './auth'
 import toast from 'react-hot-toast'
 import { calculateMaxWeight } from '../util/calculateMaxWeight'
 import { errorMessage } from '../util/errorMessage'
-import { SyncWrite, saveWrites } from './sync'
+import { SyncWrite, isOffline, saveWrites } from './sync'
 
 // Kept here for the callers and tests that import them from tracker.
 export { SERVER_WAIT_MS, waitForCommit } from './sync'

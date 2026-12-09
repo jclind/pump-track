@@ -322,7 +322,7 @@ const uidOf = async (username: string) => {
 const write = async (
   label: string,
   write: SyncWrite,
-  ignoreError?: (error: unknown) => boolean
+  ignoreError?: (error: unknown) => boolean | Promise<boolean>
 ) => {
   try {
     await saveWrites([write], {

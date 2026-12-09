@@ -99,7 +99,7 @@ let failure: {
 let snapshot: SyncSnapshot = { state: 'saved', label: null, message: null }
 const listeners = new Set<() => void>()
 
-const isOffline = () =>
+export const isOffline = () =>
   typeof navigator !== 'undefined' && navigator.onLine === false
 
 const compute = (): SyncSnapshot => {
