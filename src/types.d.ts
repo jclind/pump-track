@@ -3,6 +3,9 @@ export type WorkoutDataType = {
   name: string
   date: number | null
   exercises: ExerciseDataType[]
+  // Set by the client on every write since PR 8. The sync journal compares it
+  // after a reload to tell whether a queued write reached the server.
+  writeId?: string
 }
 
 export type CurrentWorkoutType = {
