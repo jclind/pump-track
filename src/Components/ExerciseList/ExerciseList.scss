@@ -25,10 +25,19 @@
 
       box-sizing: border-box;
 
+      & + .exercise-container {
+        margin-top: 1rem;
+      }
+
       .input-container {
-        display: flex;
-        flex-direction: column;
         width: 100%;
+      }
+
+      // Always there, so a hint showing up moves nothing.
+      .exercise-hint {
+        height: 1.25rem;
+        line-height: 1.25rem;
+        white-space: nowrap;
       }
 
       .exercise-info {
@@ -58,8 +67,10 @@
       justify-content: space-between;
       align-items: center;
       margin: 0 auto;
-      margin-top: 2rem;
+      margin-top: 0.75rem;
       width: 90%;
+      // The height of Add Workout, which comes and goes.
+      min-height: 35px;
       .add-exercise {
         display: flex;
         justify-content: center;
@@ -79,6 +90,13 @@
     }
   }
   .prev-exercise-data {
+    display: flex;
+    align-items: baseline;
+    gap: 0.3rem;
+    .prev-sets {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
     color: $tertiary-text;
     font-weight: 800;
     font-size: 0.8rem;
@@ -87,7 +105,8 @@
       color: $tertiary-background;
     }
     button.view-all-btn {
-      margin-left: 0.5rem;
+      flex-shrink: 0;
+      margin-left: 0.2rem;
       text-decoration: underline;
       font-weight: 700;
     }

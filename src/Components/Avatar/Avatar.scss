@@ -1,0 +1,27 @@
+@import '../../helpers.scss';
+
+.avatar {
+  display: block;
+  height: 100%;
+  width: 100%;
+  border-radius: 50%;
+}
+
+// The SVG scales the letters with whatever size the container gives.
+.avatar-initials {
+  box-sizing: border-box;
+  background: $tertiary;
+  color: $primary;
+  user-select: none;
+  svg {
+    display: block;
+    height: 100%;
+    width: 100%;
+  }
+  text {
+    fill: currentColor;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+  }
+}
