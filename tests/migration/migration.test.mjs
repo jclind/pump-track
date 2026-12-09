@@ -4,7 +4,7 @@
 // emulator, runs this file, then scripts/migration/run-test.sh.
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,7 +19,7 @@ const PROJECT = process.env.GCLOUD_PROJECT
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const require = createRequire(new URL('../../functions/package.json', import.meta.url))
 const { initializeApp } = require('firebase-admin/app')
-const { getFirestore, FieldValue } = require('firebase-admin/firestore')
+const { getFirestore, FieldValue, Timestamp } = require('firebase-admin/firestore')
 initializeApp({ projectId: PROJECT })
 const db = getFirestore()
 
@@ -275,6 +275,26 @@ test('a uid owning two names, one its profile name, is reported', async () => {
   assert.doesNotMatch(ok(migrate('--dry-run')), /needs a manual fix/)
   await db.doc('usernames/u01second').set({ uid: 'u01' })
   assert.match(ok(migrate('--dry-run')), /profile username needs a manual fix: 1 \[/)
+})
+
+test('--apply keeps a lastActiveAt written after it loaded the profiles', async () => {
+  // u14 has neither lastActive nor lastActiveAt, so --apply backfills it.
+  const child = spawn(process.execPath, ['scripts/migration/migrate.mjs', '--apply', '--pause-before-profiles'], { cwd: ROOT, env: process.env })
+  let out = ''
+  child.stderr.on('data', d => { out += d })
+  const exited = new Promise(resolve => child.on('exit', resolve))
+  await new Promise((resolve, reject) => {
+    child.stdout.on('data', d => { out += d; if (out.includes('paused before profiles')) resolve() })
+    child.on('exit', () => reject(new Error(out)))
+  })
+  // A 1.9.x updateActivity write lands while the migration runs.
+  const fresh = Timestamp.fromMillis(Date.UTC(2026, 11, 1))
+  await db.doc('userProfileData/u14').update({ lastActiveAt: fresh })
+  child.stdin.end('\n')
+  assert.equal(await exited, 0, out)
+  assert.ok((await profile('u14')).lastActiveAt.isEqual(fresh), 'the backfill overwrote a fresh lastActiveAt')
+  // u13 had lastActive and no lastActiveAt, and still gets the backfill.
+  assert.equal((await profile('u13')).lastActiveAt.toMillis(), (await profile('u13')).lastActive)
 })
 
 test('rerun of --apply writes 0', async () => {

@@ -1,6 +1,6 @@
 // Friendship migration (backend overhaul plan, §5.2 and row 10).
 //
-//   node scripts/migration/migrate.mjs --dry-run | --apply [--stop-after N]
+//   node scripts/migration/migrate.mjs --dry-run | --apply [--stop-after N] [--pause-before-profiles]
 //   node scripts/migration/migrate.mjs --verify [--counts <file> --allow-drop N]
 //   node scripts/migration/migrate.mjs --reverse | --reverse-dry-run [--stop-after N]
 //   node scripts/migration/migrate.mjs --recount-profiles [--uid U] [--totals-only]
@@ -21,6 +21,13 @@ if (stopAfter !== undefined) {
   if (isProd) die('--stop-after is for tests and is refused with --prod')
   if (mode !== '--apply' && mode !== '--reverse') die('--stop-after only works with --apply or --reverse')
   if (!/^\d+$/.test(stopAfter)) die('--stop-after needs a whole number')
+}
+// --pause-before-profiles (tests only) waits for a line on stdin after the
+// pair writes, so a test can write a profile between load and recount.
+const pauseBeforeProfiles = flag('--pause-before-profiles')
+if (pauseBeforeProfiles) {
+  if (isProd) die('--pause-before-profiles is for tests and is refused with --prod')
+  if (mode !== '--apply') die('--pause-before-profiles only works with --apply')
 }
 const onlyUid = option('--uid')
 const writes = ['--apply', '--reverse', '--recount-profiles', '--recount-titles'].includes(mode)
@@ -152,9 +159,11 @@ const usernameFix = (state, uid, p, report) => {
 const friendsQuery = uid => db.collection('friendships').where('users', 'array-contains', uid).where('status', '==', 'accepted')
 
 // Recounts one profile in a transaction, because the triggers may write the
-// same fields. `extra` holds username and lastActiveAt fixes. Returns the
-// changed field names.
-const recountProfile = async (uid, { friends = true, extra = {}, dry = false, expectFriends }) => {
+// same fields. `extra` holds a username fix. With `backfillLastActive`, a
+// profile without lastActiveAt gets one from lastActive or createdAt. That's
+// decided on the profile read in the transaction, so a lastActiveAt the app
+// wrote after load is kept. Returns the changed field names.
+const recountProfile = async (uid, { friends = true, extra = {}, backfillLastActive = false, dry = false, expectFriends }) => {
   const ref = db.doc(`userProfileData/${uid}`)
   const wq = db.collection(`usersData/${uid}/workouts`).count()
   const eq = db.collection(`usersData/${uid}/exercises`).count()
@@ -164,6 +173,7 @@ const recountProfile = async (uid, { friends = true, extra = {}, dry = false, ex
     if (!snap.exists) return []
     const p = snap.data()
     const upd = { ...extra }
+    if (backfillLastActive && !p.lastActiveAt) upd.lastActiveAt = Timestamp.fromMillis(p.lastActive ?? p.createdAt ?? Date.now())
     if (p.totalWorkouts !== w.data().count) upd.totalWorkouts = w.data().count
     if (p.totalExercises !== e.data().count) upd.totalExercises = e.data().count
     if (friends) {
@@ -284,6 +294,12 @@ if (mode === '--dry-run' || mode === '--apply') {
     }
   }
 
+  if (apply && pauseBeforeProfiles) {
+    console.log('paused before profiles')
+    const { createInterface } = await import('node:readline')
+    await new Promise(resolve => createInterface({ input: process.stdin }).once('line', resolve))
+  }
+
   // Profiles: username, lastActiveAt, numFriends, totals. In a dry run
   // numFriends comes from the pairs the run would leave.
   const counts = acceptedCounts(finalPairs)
@@ -292,8 +308,7 @@ if (mode === '--dry-run' || mode === '--apply') {
     const extra = {}
     const name = usernameFix(state, uid, p, report)
     if (name) extra.username = name
-    if (!p.lastActiveAt) extra.lastActiveAt = Timestamp.fromMillis(p.lastActive ?? p.createdAt ?? Date.now())
-    const changed = await recountProfile(uid, { extra, dry: !apply, expectFriends: apply ? undefined : counts.get(uid) || 0 })
+    const changed = await recountProfile(uid, { extra, backfillLastActive: true, dry: !apply, expectFriends: apply ? undefined : counts.get(uid) || 0 })
     if (changed.length) { profileWrites++; console.log(`  profile ${hash(uid)}: ${changed.join(',')}`) }
   }
   let titleWrites = 0
