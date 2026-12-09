@@ -161,7 +161,7 @@ test('profile pointing at someone else\'s username refused', () =>
 // ---------- profile updates ----------
 test('owner may change displayName, photoUrl, lastActiveAt', () =>
   assertSucceeds(updateDoc(doc(db(A), 'userProfileData', A), {
-    displayName: 'New', photoUrl: 'https://x.test/p.png', lastActiveAt: serverTimestamp(),
+    displayName: 'New', photoUrl: 'https://lh3.googleusercontent.com/a/p.png', lastActiveAt: serverTimestamp(),
   })))
 test('owner may clear photoUrl', () => assertSucceeds(updateDoc(doc(db(A), 'userProfileData', A), { photoUrl: '' })))
 for (const [k, v] of [['totalWorkouts', 5], ['totalExercises', 5], ['numFriends', 3], ['username', 'x'], ['lastActive', 1], ['createdAt', 1]]) {
@@ -169,6 +169,13 @@ for (const [k, v] of [['totalWorkouts', 5], ['totalExercises', 5], ['numFriends'
 }
 test('increment on a count refused', () => assertFails(updateDoc(doc(db(A), 'userProfileData', A), { totalWorkouts: increment(1) })))
 test('http photoUrl refused', () => assertFails(updateDoc(doc(db(A), 'userProfileData', A), { photoUrl: 'http://x' })))
+test('photoUrl on another https host refused', () =>
+  assertFails(updateDoc(doc(db(A), 'userProfileData', A), { photoUrl: 'https://evil.test/p.png' })))
+test('photoUrl on a look-alike Google host refused', () =>
+  assertFails(updateDoc(doc(db(A), 'userProfileData', A), { photoUrl: 'https://lh3.googleusercontent.com.evil.test/p.png' })))
+test('Google profile photoUrl passes', () =>
+  assertSucceeds(updateDoc(doc(db(A), 'userProfileData', A), { photoUrl: 'https://lh5.googleusercontent.com/a/x=s96-c' })))
+test('empty displayName refused', () => assertFails(updateDoc(doc(db(A), 'userProfileData', A), { displayName: '' })))
 test('client-chosen lastActiveAt refused', () => assertFails(updateDoc(doc(db(A), 'userProfileData', A), { lastActiveAt: new Date() })))
 test('long displayName refused', () => assertFails(updateDoc(doc(db(A), 'userProfileData', A), { displayName: 'x'.repeat(101) })))
 test('another user may not update my profile', () => assertFails(updateDoc(doc(db(B), 'userProfileData', A), { displayName: 'x' })))
