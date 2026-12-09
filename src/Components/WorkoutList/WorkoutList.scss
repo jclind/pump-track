@@ -81,6 +81,12 @@
       .exercise-list {
         display: flex;
         flex-direction: column;
+        // A nameless line wraps its textarea with the "not in history" note.
+        // Lay it out like the bare textarea of a named line.
+        .exercise-item {
+          display: flex;
+          flex-direction: column;
+        }
         textarea {
           padding: 0;
           // height: 1;

@@ -7,6 +7,7 @@ import {
 } from '../../services/friends'
 import { UserProfileDataType } from '../../types'
 import toast from 'react-hot-toast'
+import Avatar from '../Avatar/Avatar'
 import Skeleton from '@mui/material/Skeleton'
 import styles from '../../_exports.module.scss'
 import { Link } from 'react-router-dom'
@@ -62,8 +63,11 @@ const SuggestedFriend = ({
             height={40}
           />
         ) : (
-          // An empty src makes the browser request the page itself.
-          <img src={photoUrl || undefined} alt={displayName} />
+          <Avatar
+            photoUrl={photoUrl}
+            displayName={displayName}
+            username={username}
+          />
         )}
       </div>
       {loading ? (
