@@ -1,33 +1,16 @@
+// The 1.9.x callables in their cutover form (row 9 of the backend overhaul
+// plan). They keep their v1 names, because Firebase can't turn a v1
+// function into a v2 one in place. Tabs still on 1.9.x call them until they
+// reload. PR 15 deletes them.
 import * as functions from 'firebase-functions/v1'
-import {
-  getFirestore,
-  FieldValue,
-  DocumentSnapshot,
-  Transaction,
-} from 'firebase-admin/firestore'
-import { sendFriendEmail } from './email'
-import {
-  INCOMING_FRIEND_REQUESTS,
-  OUTGOING_FRIEND_REQUESTS,
-  FRIENDS,
-  UserProfileDataType,
-  CombinedFriendsData,
-  FriendsData,
-  relationRef,
-  relationRefs,
-  statusFromSnapshots,
-  getFriendshipStatusFunc,
-} from './relations'
+import { getFirestore, FieldValue } from 'firebase-admin/firestore'
+import { getFriendshipStatusFunc } from './relations'
 
 const firestore = getFirestore()
 
 const MAX_UID_LENGTH = 128
-const MAX_FRIEND_LIST = 50
-const SUGGESTED_FRIENDS = 6
-const SUGGESTED_PAGE_SIZE = 20
-const SUGGESTED_MAX_SCANNED = 60
-const MAX_COUNT_CHANGE = 1000
-const REQUEST_EMAIL_GAP_MS = 24 * 60 * 60 * 1000
+
+export const REFRESH_MESSAGE = 'PumpTrack was updated. Refresh the page.'
 
 const requireAuth = (context: functions.https.CallableContext) => {
   if (!context.auth) {
@@ -73,399 +56,55 @@ const requireUID = (value: unknown, name: string): string => {
   return value
 }
 
-// Checks sign-in, then the arguments, then that currUID is the caller.
-const requireFriendPair = (
-  data: any,
-  context: functions.https.CallableContext
-) => {
-  requireAuth(context)
-  const currUID = requireUID(data?.currUID, 'currUID')
-  const friendUID = requireUID(data?.friendUID, 'friendUID')
-  requireCaller(context, currUID)
-  return { currUID, friendUID }
-}
-
-const rejectSelf = (currUID: string, friendUID: string) => {
-  if (currUID === friendUID) {
-    throw new functions.https.HttpsError(
-      'invalid-argument',
-      'cannot friend yourself'
-    )
-  }
-}
-
 const profileRef = (uid: string) => firestore.doc(`userProfileData/${uid}`)
-// When currUID last had a request email sent to friendUID. No rule matches
-// this collection, so only the functions can read or write it.
-const requestEmailLogRef = (currUID: string, friendUID: string) =>
-  firestore.doc(`friendRequestEmailLog/${currUID}_${friendUID}`)
 
-const publicProfile = (
-  data: FirebaseFirestore.DocumentData | undefined
-): UserProfileDataType => ({
-  createdAt: data?.createdAt,
-  displayName: data?.displayName ?? '',
-  photoUrl: data?.photoUrl ?? '',
-  username: data?.username ?? '',
-  totalWorkouts: data?.totalWorkouts ?? 0,
-  totalExercises: data?.totalExercises ?? 0,
-  lastActive: data?.lastActive,
-})
+// Friend writes and lists now go through the friendships collection, which
+// a 1.9.x tab doesn't know about. Each of these refuses before any read or
+// write, and the 1.9.x client shows the message in a toast.
+const refuseOldTab = () =>
+  functions.https.onCall(async () => {
+    throw new functions.https.HttpsError('failed-precondition', REFRESH_MESSAGE)
+  })
 
-// The profile holds the username; older accounts may only have it in the
-// usernames collection.
-const lookupUsername = async (
-  transaction: Transaction,
-  uid: string,
-  profile: DocumentSnapshot
-): Promise<string> => {
-  const fromProfile = profile.data()?.username
-  if (typeof fromProfile === 'string' && fromProfile) return fromProfile
-  const owned = await transaction.get(
-    firestore.collection('usernames').where('uid', '==', uid).limit(1)
-  )
-  return owned.empty ? '' : owned.docs[0].id
-}
+export const addFriend = refuseOldTab()
+export const acceptFriendRequest = refuseOldTab()
+export const removeFriend = refuseOldTab()
+export const removeIncomingRequest = refuseOldTab()
+export const removeOutgoingRequest = refuseOldTab()
+export const getSuggestedFriends = refuseOldTab()
+export const getUsersFriendData = refuseOldTab()
 
-const requireUsername = (username: string) => {
-  if (!username) {
-    throw new functions.https.HttpsError(
-      'failed-precondition',
-      'user has no username'
-    )
-  }
-  return username
-}
-
-// Friend cloud functions
-
+// Still answers, from friendships/{pair}. The 1.9.x profile page hides the
+// friend button when this call fails, so a refusal would leave no hint to
+// refresh. A click on the button then gets the refresh message.
 export const getFriendshipStatus = functions.https.onCall(
   async (data, context) => {
-    const { currUID, friendUID } = requireFriendPair(data, context)
+    requireAuth(context)
+    const currUID = requireUID(data?.currUID, 'currUID')
+    const friendUID = requireUID(data?.friendUID, 'friendUID')
+    requireCaller(context, currUID)
     return getFriendshipStatusFunc(currUID, friendUID)
-  }
-)
-
-// The client also sends currUsername and friendUsername. They are ignored;
-// the usernames come from the database.
-export const addFriend = functions.https.onCall(async (data, context) => {
-  const { currUID, friendUID } = requireFriendPair(data, context)
-  rejectSelf(currUID, friendUID)
-
-  const outgoingRef = relationRef(currUID, OUTGOING_FRIEND_REQUESTS, friendUID)
-  const incomingRef = relationRef(friendUID, INCOMING_FRIEND_REQUESTS, currUID)
-
-  const emailLogRef = requestEmailLogRef(currUID, friendUID)
-
-  const result = await firestore.runTransaction(async transaction => {
-    const [currProfile, friendProfile, emailLog, ...relations] =
-      await transaction.getAll(
-        profileRef(currUID),
-        profileRef(friendUID),
-        emailLogRef,
-        ...relationRefs(currUID, friendUID)
-      )
-    if (!friendProfile.exists) {
-      throw new functions.https.HttpsError('not-found', 'user does not exist')
-    }
-    const status = statusFromSnapshots(relations)
-    if (status === 'friends') {
-      throw new functions.https.HttpsError(
-        'failed-precondition',
-        'users are already friends'
-      )
-    }
-    if (status === 'outgoing') {
-      throw new functions.https.HttpsError(
-        'failed-precondition',
-        'friendship already pending, please refresh'
-      )
-    }
-    if (status === 'incoming') {
-      throw new functions.https.HttpsError(
-        'failed-precondition',
-        'friendship already requested, please refresh'
-      )
-    }
-
-    const currName = requireUsername(
-      await lookupUsername(transaction, currUID, currProfile)
-    )
-    const friendName = requireUsername(
-      await lookupUsername(transaction, friendUID, friendProfile)
-    )
-
-    const date = new Date().getTime()
-    const outgoing: FriendsData = {
-      friendUID,
-      friendUsername: friendName,
-      date,
-    }
-    const incoming: FriendsData = {
-      friendUID: currUID,
-      friendUsername: currName,
-      date,
-    }
-    transaction.set(outgoingRef, outgoing)
-    transaction.set(incomingRef, incoming)
-
-    // Sending, cancelling and sending again would email the same person
-    // every time, so one request email per pair per day.
-    const lastSent = emailLog.data()?.sentAt
-    const shouldEmail =
-      typeof lastSent !== 'number' || date - lastSent >= REQUEST_EMAIL_GAP_MS
-    if (shouldEmail) transaction.set(emailLogRef, { sentAt: date })
-    return { currName, shouldEmail }
-  })
-
-  if (result.shouldEmail) {
-    await sendFriendEmail('request', currUID, friendUID, result.currName)
-  }
-})
-
-export const removeFriend = functions.https.onCall(async (data, context) => {
-  const { currUID, friendUID } = requireFriendPair(data, context)
-
-  const currFriendRef = relationRef(currUID, FRIENDS, friendUID)
-  const friendFriendRef = relationRef(friendUID, FRIENDS, currUID)
-
-  await firestore.runTransaction(async transaction => {
-    const [currFriend, friendFriend, currProfile, friendProfile] =
-      await transaction.getAll(
-        currFriendRef,
-        friendFriendRef,
-        profileRef(currUID),
-        profileRef(friendUID)
-      )
-    if (!currFriend.exists) {
-      throw new functions.https.HttpsError(
-        'failed-precondition',
-        'users are not friends'
-      )
-    }
-
-    transaction.delete(currFriendRef)
-    if (currProfile.exists) {
-      transaction.update(currProfile.ref, {
-        numFriends: FieldValue.increment(-1),
-      })
-    }
-    // Only count down a side that was actually there.
-    if (friendFriend.exists) {
-      transaction.delete(friendFriendRef)
-      if (friendProfile.exists) {
-        transaction.update(friendProfile.ref, {
-          numFriends: FieldValue.increment(-1),
-        })
-      }
-    }
-  })
-})
-
-// The client also sends currUsername and friendUsername. They are ignored.
-export const acceptFriendRequest = functions.https.onCall(
-  async (data, context) => {
-    const { currUID, friendUID } = requireFriendPair(data, context)
-    rejectSelf(currUID, friendUID)
-
-    const currFriendRef = relationRef(currUID, FRIENDS, friendUID)
-    const friendFriendRef = relationRef(friendUID, FRIENDS, currUID)
-    const incomingRef = relationRef(currUID, INCOMING_FRIEND_REQUESTS, friendUID)
-    const outgoingRef = relationRef(friendUID, OUTGOING_FRIEND_REQUESTS, currUID)
-
-    const currUsername = await firestore.runTransaction(async transaction => {
-      const [currProfile, friendProfile, currFriend, friendFriend, incoming] =
-        await transaction.getAll(
-          profileRef(currUID),
-          profileRef(friendUID),
-          currFriendRef,
-          friendFriendRef,
-          incomingRef
-        )
-      if (currFriend.exists) {
-        throw new functions.https.HttpsError(
-          'failed-precondition',
-          'users are already friends'
-        )
-      }
-      if (!incoming.exists) {
-        throw new functions.https.HttpsError(
-          'failed-precondition',
-          'must have requested friend in order to accept'
-        )
-      }
-      if (!friendProfile.exists) {
-        throw new functions.https.HttpsError('not-found', 'user does not exist')
-      }
-
-      const currName = requireUsername(
-        await lookupUsername(transaction, currUID, currProfile)
-      )
-      const friendName = requireUsername(
-        await lookupUsername(transaction, friendUID, friendProfile)
-      )
-
-      const date = new Date().getTime()
-      const currSide: FriendsData = {
-        friendUID,
-        friendUsername: friendName,
-        date,
-      }
-      const friendSide: FriendsData = {
-        friendUID: currUID,
-        friendUsername: currName,
-        date,
-      }
-
-      transaction.set(currFriendRef, currSide)
-      if (currProfile.exists) {
-        transaction.update(currProfile.ref, {
-          numFriends: FieldValue.increment(1),
-        })
-      }
-      transaction.delete(incomingRef)
-
-      transaction.set(friendFriendRef, friendSide)
-      if (!friendFriend.exists) {
-        transaction.update(friendProfile.ref, {
-          numFriends: FieldValue.increment(1),
-        })
-      }
-      transaction.delete(outgoingRef)
-      return currName
-    })
-
-    await sendFriendEmail('accepted', currUID, friendUID, currUsername)
-  }
-)
-
-// Up to six recently active users the caller has no relation with. Reads at
-// most SUGGESTED_MAX_SCANNED profiles.
-export const getSuggestedFriends = functions.https.onCall(
-  async (data, context) => {
-    requireAuth(context)
-    const uid = requireUID(data?.uid, 'uid')
-    requireCaller(context, uid)
-
-    const suggestions: UserProfileDataType[] = []
-    let scanned = 0
-    let lastDoc: DocumentSnapshot | undefined
-
-    while (
-      suggestions.length < SUGGESTED_FRIENDS &&
-      scanned < SUGGESTED_MAX_SCANNED
-    ) {
-      let pageQuery = firestore
-        .collection('userProfileData')
-        .where('lastActive', '>', 0)
-        .orderBy('lastActive', 'desc')
-        .limit(Math.min(SUGGESTED_PAGE_SIZE, SUGGESTED_MAX_SCANNED - scanned))
-      if (lastDoc) {
-        pageQuery = pageQuery.startAfter(lastDoc)
-      }
-      const page = await pageQuery.get()
-      if (page.empty) break
-      scanned += page.docs.length
-
-      const candidates = page.docs.filter(doc => doc.id !== uid)
-      const relations = candidates.length
-        ? await firestore.getAll(
-            ...candidates.flatMap(doc => relationRefs(uid, doc.id))
-          )
-        : []
-      candidates.forEach((doc, i) => {
-        if (suggestions.length >= SUGGESTED_FRIENDS) return
-        const status = statusFromSnapshots(relations.slice(i * 3, i * 3 + 3))
-        if (status === 'not_friends') {
-          suggestions.push(publicProfile(doc.data()))
-        }
-      })
-
-      if (page.docs.length < SUGGESTED_PAGE_SIZE) break
-      lastDoc = page.docs[page.docs.length - 1]
-    }
-
-    return suggestions
-  }
-)
-
-export const removeIncomingRequest = functions.https.onCall(
-  async (data, context) => {
-    const { currUID, friendUID } = requireFriendPair(data, context)
-
-    const batch = firestore.batch()
-    batch.delete(relationRef(currUID, INCOMING_FRIEND_REQUESTS, friendUID))
-    batch.delete(relationRef(friendUID, OUTGOING_FRIEND_REQUESTS, currUID))
-    await batch.commit()
-  }
-)
-export const removeOutgoingRequest = functions.https.onCall(
-  async (data, context) => {
-    const { currUID, friendUID } = requireFriendPair(data, context)
-
-    const batch = firestore.batch()
-    batch.delete(relationRef(currUID, OUTGOING_FRIEND_REQUESTS, friendUID))
-    batch.delete(relationRef(friendUID, INCOMING_FRIEND_REQUESTS, currUID))
-    await batch.commit()
-  }
-)
-
-export const getUsersFriendData = functions.https.onCall(
-  async (data: { usersFriendList: FriendsData[] }, context) => {
-    requireAuth(context)
-    const usersFriendList: unknown = data?.usersFriendList
-    if (
-      !Array.isArray(usersFriendList) ||
-      usersFriendList.length > MAX_FRIEND_LIST ||
-      !usersFriendList.every(friend => isValidUID(friend?.friendUID))
-    ) {
-      throw new functions.https.HttpsError(
-        'invalid-argument',
-        `usersFriendList must be a list of at most ${MAX_FRIEND_LIST} friends`
-      )
-    }
-    const friends = usersFriendList as FriendsData[]
-    if (friends.length === 0) return []
-
-    const profiles = await firestore.getAll(
-      ...friends.map(friend => profileRef(friend.friendUID))
-    )
-
-    const combined: CombinedFriendsData[] = []
-    friends.forEach((friend, i) => {
-      if (!profiles[i].exists) return
-      combined.push({
-        friendUID: friend.friendUID,
-        friendUsername: friend.friendUsername,
-        date: friend.date,
-        ...publicProfile(profiles[i].data()),
-      })
-    })
-    return combined
   }
 )
 
 // Firestore's NOT_FOUND, thrown by update() on a missing doc.
 const NOT_FOUND = 5
-const updateProfileIfExists = async (
-  uid: string,
-  update: Record<string, unknown>
-) => {
+
+export const updateActivity = functions.https.onCall(async (data, context) => {
+  requireCaller(context, data?.uid)
   try {
-    await profileRef(uid).update(update)
+    await profileRef(data.uid).update({
+      lastActive: new Date().getTime(),
+      lastActiveAt: FieldValue.serverTimestamp(),
+    })
   } catch (error: any) {
     if (error?.code !== NOT_FOUND) throw error
   }
-}
-
-// User cloud functions
-export const updateActivity = functions.https.onCall(async (data, context) => {
-  requireCaller(context, data?.uid)
-  await updateProfileIfExists(data.uid, { lastActive: new Date().getTime() })
 })
 
-// Claims a username for the caller and releases any username they held
-// before, in one transaction so two callers can't take the same name.
+// Only for the 1.9.x sign-up, which claims a name before it writes the
+// profile. A caller who has a profile, or owns a name other than the one
+// asked for, is refused. Renames are gone.
 export const setUsername = functions.https.onCall(async (data, context) => {
   const { uid } = requireAuth(context)
   const username = data?.username
@@ -489,41 +128,39 @@ export const setUsername = functions.https.onCall(async (data, context) => {
   const newDocRef = usernamesCollection.doc(username)
 
   await firestore.runTransaction(async transaction => {
-    const newDoc = await transaction.get(newDocRef)
-    const ownedDocs = await transaction.get(
+    const [newDoc, profile] = await transaction.getAll(
+      newDocRef,
+      profileRef(uid)
+    )
+    // A retry of a claim that already went through.
+    if (newDoc.exists && newDoc.data()?.uid === uid) return
+    if (profile.exists) {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        'this account already has a username'
+      )
+    }
+    const owned = await transaction.get(
       usernamesCollection.where('uid', '==', uid)
     )
+    if (owned.docs.some(doc => doc.id !== username)) {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        'this account already has a username'
+      )
+    }
     if (newDoc.exists) {
-      if (newDoc.data()?.uid === uid) return
       throw new functions.https.HttpsError(
         'already-exists',
         'username is taken'
       )
     }
-    ownedDocs.docs.forEach(ownedDoc => transaction.delete(ownedDoc.ref))
     transaction.set(newDocRef, { uid })
   })
 })
 
-// The client reports these counts, so keep each call to a sane whole number.
-const clampCount = (value: unknown) => {
-  const n = Math.trunc(Number(value))
-  if (!Number.isFinite(n)) return 0
-  return Math.max(-MAX_COUNT_CHANGE, Math.min(MAX_COUNT_CHANGE, n))
-}
-
-// Workout cloud functions
+// The workout and exercise triggers keep the totals now, so the 1.9.x
+// client's reported counts are ignored.
 export const updateTotalWorkoutsAndExercises = functions.https.onCall(
-  async (data, context) => {
-    requireCaller(context, data?.uid)
-
-    const numWorkouts = clampCount(data.numWorkouts)
-    const numExercises = clampCount(data.numExercises)
-    if (numWorkouts === 0 && numExercises === 0) return
-
-    await updateProfileIfExists(data.uid, {
-      totalWorkouts: FieldValue.increment(numWorkouts),
-      totalExercises: FieldValue.increment(numExercises),
-    })
-  }
+  async () => {}
 )
