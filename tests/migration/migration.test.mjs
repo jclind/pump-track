@@ -260,6 +260,12 @@ test('--recount-profiles needs --totals-only after a reverse', async () => {
   assert.equal((await profile('u02')).numFriends, 0)
 })
 
+test('a uid owning two names, one its profile name, is reported', async () => {
+  assert.doesNotMatch(ok(migrate('--dry-run')), /needs a manual fix/)
+  await db.doc('usernames/u01second').set({ uid: 'u01' })
+  assert.match(ok(migrate('--dry-run')), /profile username needs a manual fix: 1 \[/)
+})
+
 test('rerun of --apply writes 0', async () => {
   ok(migrate('--apply'))
   assert.match(ok(migrate('--apply')), /^0 writes \(/m)

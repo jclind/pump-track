@@ -141,8 +141,8 @@ const acceptedCounts = pairs => {
 // The username the profile should hold, or undefined when it's right or
 // needs a manual fix (a uid owning zero or two names).
 const usernameFix = (state, uid, p, report) => {
-  if (p.username && state.nameToUid.get(p.username) === uid) return undefined
   const owned = state.uidToNames.get(uid) || []
+  if (owned.length === 1 && p.username && state.nameToUid.get(p.username) === uid) return undefined
   if (owned.length !== 1) { report('profile username needs a manual fix', uid); return undefined }
   report(p.username ? 'profile username not owned, set to owned name' : 'username backfilled', uid)
   return owned[0]
