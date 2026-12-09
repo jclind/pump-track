@@ -1,36 +1,36 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
-  uid: 'u1' as string | null,
+  uid: "u1" as string | null,
   server: new Map<string, Record<string, unknown>>(),
   denied: new Set<string>(),
   drain: null as null | (() => Promise<void>),
-}))
+}));
 
-vi.mock('./firestore', () => ({
+vi.mock("./firestore", () => ({
   db: {},
   auth: {
     get currentUser() {
-      return h.uid ? { uid: h.uid } : null
+      return h.uid ? { uid: h.uid } : null;
     },
   },
-}))
-vi.mock('firebase/firestore', () => ({
+}));
+vi.mock("firebase/firestore", () => ({
   doc: (_db: unknown, path: string) => ({ path }),
   getDocFromServer: async ({ path }: { path: string }) => {
     if (h.denied.has(path)) {
-      throw Object.assign(new Error('denied'), { code: 'permission-denied' })
+      throw Object.assign(new Error("denied"), { code: "permission-denied" });
     }
     return {
       exists: () => h.server.has(path),
       data: () => h.server.get(path),
-    }
+    };
   },
   waitForPendingWrites: () => (h.drain ? h.drain() : Promise.resolve()),
-}))
-vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }))
+}));
+vi.mock("react-hot-toast", () => ({ default: { error: vi.fn() } }));
 
-import toast from 'react-hot-toast'
+import toast from "react-hot-toast";
 import {
   JOURNAL_CAP,
   JOURNAL_KEY,
@@ -41,334 +41,376 @@ import {
   resetSync,
   retryFailed,
   saveWrites,
-} from './sync'
+} from "./sync";
 
 const deferred = () => {
-  let resolve!: () => void
-  let reject!: (e: unknown) => void
+  let resolve!: () => void;
+  let reject!: (e: unknown) => void;
   const promise = new Promise<void>((res, rej) => {
-    resolve = res
-    reject = rej
-  })
-  return { promise, resolve, reject }
-}
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+};
 
 const setOnline = (online: boolean) =>
-  Object.defineProperty(navigator, 'onLine', {
+  Object.defineProperty(navigator, "onLine", {
     configurable: true,
     get: () => online,
-  })
+  });
 
 const entry = (e: Partial<JournalEntry>): JournalEntry => ({
-  id: e.writeId ?? 'x',
-  writeId: 'w1',
-  label: 'Edit',
-  path: 'usersData/u1/workouts/a',
-  kind: 'set',
-  uid: 'u1',
+  id: e.writeId ?? "x",
+  writeId: "w1",
+  label: "Edit",
+  path: "usersData/u1/workouts/a",
+  kind: "set",
+  uid: "u1",
   at: 0,
   ...e,
-})
+});
 
 const seed = (entries: JournalEntry[]) =>
-  localStorage.setItem(JOURNAL_KEY, JSON.stringify(entries))
+  localStorage.setItem(JOURNAL_KEY, JSON.stringify(entries));
 
-const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-let user = 0
+let user = 0;
 // The startup check runs once per uid per tab, so each test gets a new uid.
 const nextUser = () => {
-  user += 1
-  h.uid = `user${user}`
-  return h.uid
-}
+  user += 1;
+  h.uid = `user${user}`;
+  return h.uid;
+};
 
 beforeEach(() => {
-  resetSync()
-  localStorage.clear()
-  h.server.clear()
-  h.denied.clear()
-  h.drain = null
-  h.uid = 'u1'
-  setOnline(true)
-  vi.mocked(toast.error).mockClear()
-})
+  resetSync();
+  localStorage.clear();
+  h.server.clear();
+  h.denied.clear();
+  h.drain = null;
+  h.uid = "u1";
+  setOnline(true);
+  vi.mocked(toast.error).mockClear();
+});
 
-describe('sync status', () => {
-  it('is saving while a write is open, then saved', async () => {
-    const d = deferred()
-    const done = saveWrites([{ start: () => d.promise }], { label: 'Edit' })
-    expect(getSyncSnapshot().state).toBe('saving')
-    d.resolve()
-    await done
-    expect(getSyncSnapshot().state).toBe('saved')
-  })
+describe("sync status", () => {
+  it("is saving while a write is open, then saved", async () => {
+    const d = deferred();
+    const done = saveWrites([{ start: () => d.promise }], { label: "Edit" });
+    expect(getSyncSnapshot().state).toBe("saving");
+    d.resolve();
+    await done;
+    expect(getSyncSnapshot().state).toBe("saved");
+  });
 
-  it('is offline while a write is open and the device is offline', async () => {
-    setOnline(false)
-    const d = deferred()
-    await saveWrites([{ start: () => d.promise }], { label: 'Edit' })
-    expect(getSyncSnapshot().state).toBe('offline')
-    setOnline(true)
-    d.resolve()
-    await flush()
-    expect(getSyncSnapshot().state).toBe('saved')
-  })
+  it("is offline while a write is open and the device is offline", async () => {
+    setOnline(false);
+    const d = deferred();
+    await saveWrites([{ start: () => d.promise }], { label: "Edit" });
+    expect(getSyncSnapshot().state).toBe("offline");
+    setOnline(true);
+    d.resolve();
+    await flush();
+    expect(getSyncSnapshot().state).toBe("saved");
+  });
 
-  it('is failed with the label after a refusal, and Retry runs the write again', async () => {
+  it("is failed with the label after a refusal, and Retry runs the write again", async () => {
     const start = vi
       .fn()
-      .mockRejectedValueOnce(new Error('nope'))
-      .mockResolvedValueOnce(undefined)
-    await expect(saveWrites([{ start }], { label: 'Edit' })).rejects.toThrow(
-      'nope'
-    )
+      .mockRejectedValueOnce(new Error("nope"))
+      .mockResolvedValueOnce(undefined);
+    await expect(saveWrites([{ start }], { label: "Edit" })).rejects.toThrow(
+      "nope",
+    );
     expect(getSyncSnapshot()).toEqual({
-      state: 'failed',
-      label: 'Edit',
-      message: 'nope',
-    })
-    retryFailed()
-    await flush()
-    expect(start).toHaveBeenCalledTimes(2)
-    expect(getSyncSnapshot().state).toBe('saved')
-  })
+      state: "failed",
+      label: "Edit",
+      message: "nope",
+    });
+    retryFailed();
+    await flush();
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(getSyncSnapshot().state).toBe("saved");
+  });
 
-  it('a refusal the caller ignores leaves no failed state', async () => {
-    const denied = Object.assign(new Error('x'), { code: 'permission-denied' })
+  it("a refusal the caller ignores leaves no failed state", async () => {
+    const denied = Object.assign(new Error("x"), { code: "permission-denied" });
     await saveWrites([{ start: () => Promise.reject(denied) }], {
-      label: 'Remove',
+      label: "Remove",
       ignoreError: () => true,
-    })
-    expect(getSyncSnapshot().state).toBe('saved')
-    expect(toast.error).not.toHaveBeenCalled()
-  })
+    });
+    expect(getSyncSnapshot().state).toBe("saved");
+    expect(toast.error).not.toHaveBeenCalled();
+  });
 
-  it('a late ignored refusal shows no toast', async () => {
-    setOnline(false)
-    const d = deferred()
+  it("a late ignored refusal shows no toast", async () => {
+    setOnline(false);
+    const d = deferred();
     await saveWrites([{ start: () => d.promise }], {
-      label: 'Remove',
+      label: "Remove",
       ignoreError: () => true,
-    })
-    d.reject(Object.assign(new Error('x'), { code: 'permission-denied' }))
-    await flush()
-    expect(toast.error).not.toHaveBeenCalled()
-    expect(getSyncSnapshot().state).toBe('saved')
-  })
-})
+    });
+    d.reject(Object.assign(new Error("x"), { code: "permission-denied" }));
+    await flush();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(getSyncSnapshot().state).toBe("saved");
+  });
+});
 
-describe('journal', () => {
-  it('holds an entry while the write is open and drops it when it settles', async () => {
-    const d = deferred()
+describe("journal", () => {
+  it("holds an entry while the write is open and drops it when it settles", async () => {
+    const d = deferred();
     const done = saveWrites(
       [
         {
           start: () => d.promise,
-          journal: { writeId: 'w1', path: 'p/a', kind: 'set' },
+          journal: { writeId: "w1", path: "p/a", kind: "set" },
         },
       ],
-      { label: 'Edit' }
-    )
+      { label: "Edit" },
+    );
     expect(readJournal()).toMatchObject([
-      { writeId: 'w1', path: 'p/a', kind: 'set', uid: 'u1', label: 'Edit' },
-    ])
-    d.resolve()
-    await done
-    expect(readJournal()).toEqual([])
-  })
+      { writeId: "w1", path: "p/a", kind: "set", uid: "u1", label: "Edit" },
+    ]);
+    d.resolve();
+    await done;
+    expect(readJournal()).toEqual([]);
+  });
 
-  it('a multi-batch import gets one entry per batch, each dropped on its own', async () => {
-    setOnline(false)
-    const a = deferred()
-    const b = deferred()
+  it("a multi-batch import gets one entry per batch, each dropped on its own", async () => {
+    setOnline(false);
+    const a = deferred();
+    const b = deferred();
     await saveWrites(
       [a, b].map((d, i) => ({
         start: () => d.promise,
-        journal: { writeId: 'imp', path: `p/${i}`, kind: 'set' as const },
+        journal: { writeId: "imp", path: `p/${i}`, kind: "set" as const },
       })),
-      { label: 'Import' }
-    )
-    expect(readJournal().map(e => e.path)).toEqual(['p/0', 'p/1'])
-    a.resolve()
-    await flush()
-    expect(readJournal().map(e => e.path)).toEqual(['p/1'])
-    b.resolve()
-    await flush()
-    expect(readJournal()).toEqual([])
-  })
+      { label: "Import" },
+    );
+    expect(readJournal().map((e) => e.path)).toEqual(["p/0", "p/1"]);
+    a.resolve();
+    await flush();
+    expect(readJournal().map((e) => e.path)).toEqual(["p/1"]);
+    b.resolve();
+    await flush();
+    expect(readJournal()).toEqual([]);
+  });
 
-  it('a localStorage failure never fails a save', async () => {
+  it("a localStorage failure never fails a save", async () => {
     const set = vi
-      .spyOn(Storage.prototype, 'setItem')
+      .spyOn(Storage.prototype, "setItem")
       .mockImplementation(() => {
-        throw new Error('quota')
-      })
+        throw new Error("quota");
+      });
     try {
       await expect(
         saveWrites(
           [
             {
               start: () => Promise.resolve(),
-              journal: { writeId: 'w1', path: 'p/a', kind: 'set' },
+              journal: { writeId: "w1", path: "p/a", kind: "set" },
             },
           ],
-          { label: 'Edit' }
-        )
-      ).resolves.toBeUndefined()
+          { label: "Edit" },
+        ),
+      ).resolves.toBeUndefined();
     } finally {
-      set.mockRestore()
+      set.mockRestore();
     }
-  })
+  });
 
   it(`keeps at most ${JOURNAL_CAP} entries`, async () => {
     seed(
       Array.from({ length: JOURNAL_CAP }, (_, i) =>
-        entry({ id: `e${i}`, writeId: `w${i}` })
-      )
-    )
-    setOnline(false)
+        entry({ id: `e${i}`, writeId: `w${i}` }),
+      ),
+    );
+    setOnline(false);
     await saveWrites(
       [
         {
           start: () => new Promise(() => {}),
-          journal: { writeId: 'new', path: 'p/a', kind: 'set' },
+          journal: { writeId: "new", path: "p/a", kind: "set" },
         },
       ],
-      { label: 'Edit' }
-    )
-    const entries = readJournal()
-    expect(entries).toHaveLength(JOURNAL_CAP)
-    expect(entries[entries.length - 1].writeId).toBe('new')
-  })
-})
+      { label: "Edit" },
+    );
+    const entries = readJournal();
+    expect(entries).toHaveLength(JOURNAL_CAP);
+    expect(entries[entries.length - 1].writeId).toBe("new");
+  });
+});
 
-describe('startup check', () => {
-  it('edit refused after reload shows the toast', async () => {
-    const uid = nextUser()
-    const path = `usersData/${uid}/workouts/a`
-    seed([entry({ uid, path, writeId: 'mine' })])
-    h.server.set(path, { writeId: 'older' })
-    checkJournal(uid)
-    await flush()
+describe("startup check", () => {
+  it("two writes to one doc, both saved: the older entry is gone, so nothing reads as lost", async () => {
+    const path = "usersData/u1/workouts/a";
+    setOnline(false);
+    const never = () => new Promise<void>(() => {});
+    await saveWrites(
+      [{ start: never, journal: { writeId: "e1", path, kind: "set" } }],
+      { label: "Edit" },
+    );
+    await saveWrites(
+      [{ start: never, journal: { writeId: "e2", path, kind: "set" } }],
+      { label: "Title" },
+    );
+    expect(readJournal().map((e) => e.writeId)).toEqual(["e2"]);
+    // A reload: the same entries, checked by a new user session.
+    const uid = nextUser();
+    seed(readJournal().map((e) => ({ ...e, uid, at: 0 })));
+    h.server.set(path, { writeId: "e2" });
+    checkJournal(uid);
+    await flush();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("add then delete of one doc, both saved: nothing reads as lost", async () => {
+    const path = "usersData/u1/workouts/a";
+    setOnline(false);
+    const never = () => new Promise<void>(() => {});
+    await saveWrites(
+      [{ start: never, journal: { writeId: "w1", path, kind: "set" } }],
+      { label: "Workout" },
+    );
+    await saveWrites(
+      [{ start: never, journal: { writeId: "d1", path, kind: "delete" } }],
+      { label: "Delete" },
+    );
+    expect(readJournal().map((e) => e.kind)).toEqual(["delete"]);
+    const uid = nextUser();
+    seed(readJournal().map((e) => ({ ...e, uid, at: 0 })));
+    checkJournal(uid);
+    await flush();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("edit refused after reload shows the toast", async () => {
+    const uid = nextUser();
+    const path = `usersData/${uid}/workouts/a`;
+    seed([entry({ uid, path, writeId: "mine" })]);
+    h.server.set(path, { writeId: "older" });
+    checkJournal(uid);
+    await flush();
     expect(toast.error).toHaveBeenCalledWith(
       "A change from before the reload didn't save: Edit",
-      expect.anything()
-    )
-    expect(readJournal()).toEqual([])
-  })
+      expect.anything(),
+    );
+    expect(readJournal()).toEqual([]);
+  });
 
-  it('saved edit after reload shows nothing', async () => {
-    const uid = nextUser()
-    const path = `usersData/${uid}/workouts/a`
-    seed([entry({ uid, path, writeId: 'mine' })])
-    h.server.set(path, { writeId: 'mine' })
-    checkJournal(uid)
-    await flush()
-    expect(toast.error).not.toHaveBeenCalled()
-    expect(readJournal()).toEqual([])
-  })
+  it("saved edit after reload shows nothing", async () => {
+    const uid = nextUser();
+    const path = `usersData/${uid}/workouts/a`;
+    seed([entry({ uid, path, writeId: "mine" })]);
+    h.server.set(path, { writeId: "mine" });
+    checkJournal(uid);
+    await flush();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(readJournal()).toEqual([]);
+  });
 
-  it('delete refused after reload shows the toast', async () => {
-    const uid = nextUser()
-    const path = `usersData/${uid}/workouts/a`
-    seed([entry({ uid, path, kind: 'delete', label: 'Delete' })])
-    h.server.set(path, { writeId: 'older' })
-    checkJournal(uid)
-    await flush()
+  it("delete refused after reload shows the toast", async () => {
+    const uid = nextUser();
+    const path = `usersData/${uid}/workouts/a`;
+    seed([entry({ uid, path, kind: "delete", label: "Delete" })]);
+    h.server.set(path, { writeId: "older" });
+    checkJournal(uid);
+    await flush();
     expect(toast.error).toHaveBeenCalledWith(
       "A change from before the reload didn't save: Delete",
-      expect.anything()
-    )
-  })
+      expect.anything(),
+    );
+  });
 
-  it('a friend pair that reads as permission-denied counts as deleted', async () => {
-    const uid = nextUser()
-    seed([entry({ uid, path: 'friendships/a_b', kind: 'delete' })])
-    h.denied.add('friendships/a_b')
-    checkJournal(uid)
-    await flush()
-    expect(toast.error).not.toHaveBeenCalled()
-  })
+  it("a friend pair that reads as permission-denied counts as deleted", async () => {
+    const uid = nextUser();
+    seed([entry({ uid, path: "friendships/a_b", kind: "delete" })]);
+    h.denied.add("friendships/a_b");
+    checkJournal(uid);
+    await flush();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
 
   it("checks only this user's entries, and leaves the others", async () => {
-    const uid = nextUser()
-    seed([entry({ id: 'other', uid: 'someone-else', path: 'p/x' })])
-    checkJournal(uid)
-    await flush()
-    expect(toast.error).not.toHaveBeenCalled()
-    expect(readJournal()).toHaveLength(1)
-  })
+    const uid = nextUser();
+    seed([entry({ id: "other", uid: "someone-else", path: "p/x" })]);
+    checkJournal(uid);
+    await flush();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(readJournal()).toHaveLength(1);
+  });
 
-  it('leaves an entry newer than this tab for the next start (another tab may still hold it)', async () => {
-    const uid = nextUser()
-    seed([entry({ uid, path: 'p/new', at: Date.now() })])
-    checkJournal(uid)
-    await flush()
-    expect(toast.error).not.toHaveBeenCalled()
-    expect(readJournal()).toHaveLength(1)
-  })
+  it("leaves an entry newer than this tab for the next start (another tab may still hold it)", async () => {
+    const uid = nextUser();
+    seed([entry({ uid, path: "p/new", at: Date.now() })]);
+    checkJournal(uid);
+    await flush();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(readJournal()).toHaveLength(1);
+  });
 
-  it('runs once per user, so StrictMode double effects check once', async () => {
-    const uid = nextUser()
-    const drain = vi.fn(() => Promise.resolve())
-    h.drain = drain
-    checkJournal(uid)
-    checkJournal(uid)
-    await flush()
-    expect(drain).toHaveBeenCalledTimes(1)
-  })
+  it("runs once per user, so StrictMode double effects check once", async () => {
+    const uid = nextUser();
+    const drain = vi.fn(() => Promise.resolve());
+    h.drain = drain;
+    checkJournal(uid);
+    checkJournal(uid);
+    await flush();
+    expect(drain).toHaveBeenCalledTimes(1);
+  });
 
-  it('shows saving until the queue drains, without blocking', async () => {
-    const uid = nextUser()
-    const d = deferred()
-    h.drain = () => d.promise
-    checkJournal(uid)
-    expect(getSyncSnapshot().state).toBe('saving')
-    d.resolve()
-    await flush()
-    expect(getSyncSnapshot().state).toBe('saved')
-  })
+  it("shows saving until the queue drains, without blocking", async () => {
+    const uid = nextUser();
+    const d = deferred();
+    h.drain = () => d.promise;
+    checkJournal(uid);
+    expect(getSyncSnapshot().state).toBe("saving");
+    d.resolve();
+    await flush();
+    expect(getSyncSnapshot().state).toBe("saved");
+  });
 
-  it('a user change rejects the wait, checks nothing, and runs again on the next sign-in', async () => {
-    const uid = nextUser()
-    const path = `usersData/${uid}/workouts/a`
-    seed([entry({ uid, path, writeId: 'mine' })])
+  it("a user change rejects the wait, checks nothing, and runs again on the next sign-in", async () => {
+    const uid = nextUser();
+    const path = `usersData/${uid}/workouts/a`;
+    seed([entry({ uid, path, writeId: "mine" })]);
     const drain = vi
       .fn()
       .mockRejectedValueOnce(
-        Object.assign(new Error('user change'), { code: 'cancelled' })
+        Object.assign(new Error("user change"), { code: "cancelled" }),
       )
-      .mockResolvedValueOnce(undefined)
-    h.drain = drain
-    checkJournal(uid)
-    await flush()
-    expect(toast.error).not.toHaveBeenCalled()
-    expect(readJournal()).toHaveLength(1)
-    expect(getSyncSnapshot().state).toBe('saved')
-    h.server.set(path, { writeId: 'mine' })
-    checkJournal(uid)
-    await flush()
-    expect(drain).toHaveBeenCalledTimes(2)
-    expect(readJournal()).toEqual([])
-  })
+      .mockResolvedValueOnce(undefined);
+    h.drain = drain;
+    checkJournal(uid);
+    await flush();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(readJournal()).toHaveLength(1);
+    expect(getSyncSnapshot().state).toBe("saved");
+    h.server.set(path, { writeId: "mine" });
+    checkJournal(uid);
+    await flush();
+    expect(drain).toHaveBeenCalledTimes(2);
+    expect(readJournal()).toEqual([]);
+  });
 
-  it('an offline server read keeps the entry for the next start', async () => {
-    const uid = nextUser()
-    const path = `usersData/${uid}/workouts/a`
-    seed([entry({ uid, path })])
-    h.denied.clear()
-    const spy = vi.spyOn(console, 'log').mockImplementation(() => {})
-    h.server.clear()
+  it("an offline server read keeps the entry for the next start", async () => {
+    const uid = nextUser();
+    const path = `usersData/${uid}/workouts/a`;
+    seed([entry({ uid, path })]);
+    h.denied.clear();
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    h.server.clear();
     // A drained queue, then a failed read.
-    const firestore = await import('firebase/firestore')
-    vi.spyOn(firestore, 'getDocFromServer').mockRejectedValueOnce(
-      Object.assign(new Error('offline'), { code: 'unavailable' })
-    )
-    checkJournal(uid)
-    await flush()
-    expect(readJournal()).toHaveLength(1)
-    expect(toast.error).not.toHaveBeenCalled()
-    spy.mockRestore()
-  })
-})
+    const firestore = await import("firebase/firestore");
+    vi.spyOn(firestore, "getDocFromServer").mockRejectedValueOnce(
+      Object.assign(new Error("offline"), { code: "unavailable" }),
+    );
+    checkJournal(uid);
+    await flush();
+    expect(readJournal()).toHaveLength(1);
+    expect(toast.error).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

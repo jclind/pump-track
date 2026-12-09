@@ -2,56 +2,60 @@
 // Every user write goes through saveWrites: it journals the write, tracks its
 // promise for the status line, and waits for the server at most
 // SERVER_WAIT_MS, so an offline save never leaves a spinner up.
-import { useSyncExternalStore } from 'react'
-import { doc, getDocFromServer, waitForPendingWrites } from 'firebase/firestore'
-import toast from 'react-hot-toast'
-import { auth, db } from './firestore'
-import { errorMessage } from '../util/errorMessage'
+import { useSyncExternalStore } from "react";
+import {
+  doc,
+  getDocFromServer,
+  waitForPendingWrites,
+} from "firebase/firestore";
+import toast from "react-hot-toast";
+import { auth, db } from "./firestore";
+import { errorMessage } from "../util/errorMessage";
 
 // How long a save waits for the server before it counts the local copy as
 // enough. A refusal inside this time throws, so the caller can undo its
 // screen. Offline, a save doesn't wait at all.
-export const SERVER_WAIT_MS = 3000
+export const SERVER_WAIT_MS = 3000;
 
-export const JOURNAL_KEY = 'pumpTrackSyncJournal'
-export const JOURNAL_CAP = 50
+export const JOURNAL_KEY = "pumpTrackSyncJournal";
+export const JOURNAL_CAP = 50;
 // An entry newer than this tab's start may belong to a write another tab is
 // still handing to the SDK, so the startup check leaves it for next time.
-const JOURNAL_MIN_AGE_MS = 2000
+const JOURNAL_MIN_AGE_MS = 2000;
 
 export type JournalEntry = {
   // Unique per entry. The batches of one import share a writeId.
-  id: string
-  writeId: string
-  label: string
-  path: string
-  kind: 'set' | 'delete'
-  uid: string
-  at: number
-}
+  id: string;
+  writeId: string;
+  label: string;
+  path: string;
+  kind: "set" | "delete";
+  uid: string;
+  at: number;
+};
 
 // One write as the caller hands it over. `start` builds and sends the write,
 // and runs again on Retry, so it must build a fresh batch each time.
 export type SyncWrite = {
-  start: () => Promise<unknown>
-  journal?: { writeId: string; path: string; kind: 'set' | 'delete' } | null
-}
+  start: () => Promise<unknown>;
+  journal?: { writeId: string; path: string; kind: "set" | "delete" } | null;
+};
 
 type SaveOptions = {
-  label: string
+  label: string;
   // The message for a refusal, in the late toast and the status line.
-  message?: (error: unknown) => string
+  message?: (error: unknown) => string;
   // A refusal this returns true for counts as done (a gone friend pair).
   // It may read the server first, so it can return a promise.
-  ignoreError?: (error: unknown) => boolean | Promise<boolean>
-}
+  ignoreError?: (error: unknown) => boolean | Promise<boolean>;
+};
 
-export type SyncState = 'saved' | 'saving' | 'offline' | 'failed'
+export type SyncState = "saved" | "saving" | "offline" | "failed";
 export type SyncSnapshot = {
-  state: SyncState
-  label: string | null
-  message: string | null
-}
+  state: SyncState;
+  label: string | null;
+  message: string | null;
+};
 
 // ---------- journal ----------
 
@@ -59,115 +63,122 @@ export type SyncSnapshot = {
 // never fail a save, so every access is caught.
 export const readJournal = (): JournalEntry[] => {
   try {
-    const raw = localStorage.getItem(JOURNAL_KEY)
-    const parsed = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? parsed : []
+    const raw = localStorage.getItem(JOURNAL_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return []
+    return [];
   }
-}
+};
 
 const writeJournal = (entries: JournalEntry[]) => {
   try {
     localStorage.setItem(
       JOURNAL_KEY,
-      JSON.stringify(entries.slice(-JOURNAL_CAP))
-    )
+      JSON.stringify(entries.slice(-JOURNAL_CAP)),
+    );
   } catch (error) {
-    console.log(error)
+    console.log(error);
   }
-}
+};
 
+// A newer write to the same doc replaces the older entry. The server keeps
+// only the last writeId, so the older entry would read as lost.
 const addEntry = (entry: JournalEntry) =>
-  writeJournal([...readJournal(), entry])
+  writeJournal([
+    ...readJournal().filter(
+      (e) => !(e.uid === entry.uid && e.path === entry.path),
+    ),
+    entry,
+  ]);
 
 const removeEntry = (id: string) => {
-  const entries = readJournal()
-  const kept = entries.filter(e => e.id !== id)
-  if (kept.length !== entries.length) writeJournal(kept)
-}
+  const entries = readJournal();
+  const kept = entries.filter((e) => e.id !== id);
+  if (kept.length !== entries.length) writeJournal(kept);
+};
 
 // ---------- store ----------
 
-let openWrites = 0
-let startupChecks = 0
+let openWrites = 0;
+let startupChecks = 0;
 let failure: {
-  label: string
-  message: string
-  retry: () => void
-} | null = null
-let snapshot: SyncSnapshot = { state: 'saved', label: null, message: null }
-const listeners = new Set<() => void>()
+  label: string;
+  message: string;
+  retry: () => void;
+} | null = null;
+let snapshot: SyncSnapshot = { state: "saved", label: null, message: null };
+const listeners = new Set<() => void>();
 
 export const isOffline = () =>
-  typeof navigator !== 'undefined' && navigator.onLine === false
+  typeof navigator !== "undefined" && navigator.onLine === false;
 
 const compute = (): SyncSnapshot => {
   if (openWrites + startupChecks > 0) {
     return {
-      state: isOffline() ? 'offline' : 'saving',
+      state: isOffline() ? "offline" : "saving",
       label: null,
       message: null,
-    }
+    };
   }
   if (failure) {
-    return { state: 'failed', label: failure.label, message: failure.message }
+    return { state: "failed", label: failure.label, message: failure.message };
   }
-  return { state: 'saved', label: null, message: null }
-}
+  return { state: "saved", label: null, message: null };
+};
 
 const emit = () => {
-  const next = compute()
+  const next = compute();
   if (
     next.state === snapshot.state &&
     next.label === snapshot.label &&
     next.message === snapshot.message
   ) {
-    return
+    return;
   }
-  snapshot = next
-  listeners.forEach(fn => fn())
+  snapshot = next;
+  listeners.forEach((fn) => fn());
+};
+
+if (typeof window !== "undefined") {
+  window.addEventListener("online", emit);
+  window.addEventListener("offline", emit);
 }
 
-if (typeof window !== 'undefined') {
-  window.addEventListener('online', emit)
-  window.addEventListener('offline', emit)
-}
-
-export const getSyncSnapshot = () => snapshot
+export const getSyncSnapshot = () => snapshot;
 export const subscribeSync = (fn: () => void) => {
-  listeners.add(fn)
+  listeners.add(fn);
   return () => {
-    listeners.delete(fn)
-  }
-}
+    listeners.delete(fn);
+  };
+};
 export const useSyncStatus = () =>
-  useSyncExternalStore(subscribeSync, getSyncSnapshot, getSyncSnapshot)
+  useSyncExternalStore(subscribeSync, getSyncSnapshot, getSyncSnapshot);
 
 export const retryFailed = () => {
-  const current = failure
-  failure = null
-  emit()
-  current?.retry()
-}
+  const current = failure;
+  failure = null;
+  emit();
+  current?.retry();
+};
 
 // For tests.
 export const resetSync = () => {
-  openWrites = 0
-  startupChecks = 0
-  failure = null
-  checkedUids.clear()
-  emit()
-}
+  openWrites = 0;
+  startupChecks = 0;
+  failure = null;
+  checkedUids.clear();
+  emit();
+};
 
 // ---------- writes ----------
 
 // Journals one write, starts it, and tracks it until it settles. The
 // returned promise rejects with the write's own error.
 const track = (write: SyncWrite, opts: SaveOptions): Promise<void> => {
-  const uid = auth?.currentUser?.uid
-  const entryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  const journal = write.journal && uid ? write.journal : null
+  const uid = auth?.currentUser?.uid;
+  const entryId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const journal = write.journal && uid ? write.journal : null;
   if (journal) {
     addEntry({
       ...journal,
@@ -175,50 +186,50 @@ const track = (write: SyncWrite, opts: SaveOptions): Promise<void> => {
       label: opts.label,
       uid: uid!,
       at: Date.now(),
-    })
+    });
   }
-  openWrites += 1
-  emit()
-  let promise: Promise<unknown>
+  openWrites += 1;
+  emit();
+  let promise: Promise<unknown>;
   try {
-    promise = write.start()
+    promise = write.start();
   } catch (error) {
-    promise = Promise.reject(error)
+    promise = Promise.reject(error);
   }
   const settle = () => {
-    if (journal) removeEntry(entryId)
-    openWrites -= 1
-  }
+    if (journal) removeEntry(entryId);
+    openWrites -= 1;
+  };
   return promise.then(
     () => {
-      settle()
-      if (failure?.label === opts.label) failure = null
-      emit()
+      settle();
+      if (failure?.label === opts.label) failure = null;
+      emit();
     },
     async (error: unknown) => {
-      settle()
-      let ignore = false
+      settle();
+      let ignore = false;
       try {
-        ignore = (await opts.ignoreError?.(error)) ?? false
+        ignore = (await opts.ignoreError?.(error)) ?? false;
       } catch (checkError) {
-        console.log(checkError)
+        console.log(checkError);
       }
       if (ignore) {
-        emit()
-        return
+        emit();
+        return;
       }
       failure = {
         label: opts.label,
         message: (opts.message ?? errorMessage)(error),
         retry: () => {
-          saveWrites([write], opts).catch(() => {})
+          saveWrites([write], opts).catch(() => {});
         },
-      }
-      emit()
-      throw error
-    }
-  )
-}
+      };
+      emit();
+      throw error;
+    },
+  );
+};
 
 // Offline, a write's promise stays open until the device reconnects, though
 // the cache already shows the write. This waits at most SERVER_WAIT_MS, and
@@ -227,65 +238,67 @@ const track = (write: SyncWrite, opts: SaveOptions): Promise<void> => {
 export const waitForCommit = async (
   commit: Promise<unknown>,
   label: string,
-  message: (error: unknown) => string = errorMessage
+  message: (error: unknown) => string = errorMessage,
 ): Promise<void> => {
-  let callerGone = false
+  let callerGone = false;
   const watched = commit.then(
-    () => 'done' as const,
+    () => "done" as const,
     (error: unknown) => {
-      if (!callerGone) throw error
-      console.log(error)
+      if (!callerGone) throw error;
+      console.log(error);
       toast.error(`${label} didn't save: ${message(error)}`, {
-        position: 'bottom-center',
-      })
-      return 'done' as const
-    }
-  )
-  let timer: ReturnType<typeof setTimeout> | undefined
+        position: "bottom-center",
+      });
+      return "done" as const;
+    },
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = isOffline()
-    ? Promise.resolve('timeout' as const)
-    : new Promise<'timeout'>(resolve => {
-        timer = setTimeout(() => resolve('timeout'), SERVER_WAIT_MS)
-      })
+    ? Promise.resolve("timeout" as const)
+    : new Promise<"timeout">((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), SERVER_WAIT_MS);
+      });
   try {
-    await Promise.race([watched, timeout])
+    await Promise.race([watched, timeout]);
   } finally {
-    callerGone = true
-    clearTimeout(timer)
+    callerGone = true;
+    clearTimeout(timer);
   }
-}
+};
 
 // The one way a user write is made, waited on, and reported. A multi-batch
 // import passes one SyncWrite per batch, each with its own journal entry.
 export const saveWrites = (writes: SyncWrite[], opts: SaveOptions) =>
   waitForCommit(
-    Promise.all(writes.map(write => track(write, opts))),
+    Promise.all(writes.map((write) => track(write, opts))),
     opts.label,
-    opts.message
-  )
+    opts.message,
+  );
 
 // ---------- startup check ----------
 
-const checkedUids = new Set<string>()
-const tabStartedAt = Date.now()
+const checkedUids = new Set<string>();
+const tabStartedAt = Date.now();
 
 const codeOf = (error: unknown) =>
-  (error as { code?: string } | null)?.code?.replace(/^firestore\//, '')
+  (error as { code?: string } | null)?.code?.replace(/^firestore\//, "");
 
 // True when the server holds what the entry wrote. A friendship doc that's
 // gone reads as permission-denied, which counts as absent.
 const entrySaved = async (entry: JournalEntry) => {
-  let exists = false
-  let writeId: unknown
+  let exists = false;
+  let writeId: unknown;
   try {
-    const snap = await getDocFromServer(doc(db, entry.path))
-    exists = snap.exists()
-    writeId = snap.data()?.writeId
+    const snap = await getDocFromServer(doc(db, entry.path));
+    exists = snap.exists();
+    writeId = snap.data()?.writeId;
   } catch (error) {
-    if (codeOf(error) !== 'permission-denied') throw error
+    if (codeOf(error) !== "permission-denied") throw error;
   }
-  return entry.kind === 'delete' ? !exists : exists && writeId === entry.writeId
-}
+  return entry.kind === "delete"
+    ? !exists
+    : exists && writeId === entry.writeId;
+};
 
 // Runs once per signed-in user per tab, and never blocks rendering. The SDK
 // still holds writes queued before a reload. Once they drain, each leftover
@@ -293,53 +306,53 @@ const entrySaved = async (entry: JournalEntry) => {
 // multi-tab cache, waitForPendingWrites also waits on writes another open tab
 // queued, since it reads the shared queue.
 export const checkJournal = (uid: string) => {
-  if (checkedUids.has(uid)) return
-  checkedUids.add(uid)
-  startupChecks += 1
-  emit()
+  if (checkedUids.has(uid)) return;
+  checkedUids.add(uid);
+  startupChecks += 1;
+  emit();
   const done = () => {
-    startupChecks -= 1
-    emit()
-  }
-  let drained: Promise<void>
+    startupChecks -= 1;
+    emit();
+  };
+  let drained: Promise<void>;
   try {
-    drained = waitForPendingWrites(db)
+    drained = waitForPendingWrites(db);
   } catch (error) {
-    drained = Promise.reject(error)
+    drained = Promise.reject(error);
   }
   drained
     .then(async () => {
       if (auth?.currentUser?.uid !== uid) {
-        checkedUids.delete(uid)
-        return
+        checkedUids.delete(uid);
+        return;
       }
       const entries = readJournal().filter(
-        e => e.uid === uid && e.at < tabStartedAt - JOURNAL_MIN_AGE_MS
-      )
-      const lost: string[] = []
+        (e) => e.uid === uid && e.at < tabStartedAt - JOURNAL_MIN_AGE_MS,
+      );
+      const lost: string[] = [];
       for (const entry of entries) {
         try {
-          if (!(await entrySaved(entry))) lost.push(entry.label)
-          removeEntry(entry.id)
+          if (!(await entrySaved(entry))) lost.push(entry.label);
+          removeEntry(entry.id);
         } catch (error) {
           // Offline or a server error: keep the entry for the next start.
-          console.log(error)
+          console.log(error);
         }
       }
       if (lost.length > 0) {
         toast.error(
           `A change from before the reload didn't save: ${[
             ...new Set(lost),
-          ].join(', ')}`,
-          { position: 'bottom-center' }
-        )
+          ].join(", ")}`,
+          { position: "bottom-center" },
+        );
       }
     })
     .catch((error: unknown) => {
       // A user change rejects the wait. That user's check runs again when
       // they sign back in.
-      console.log(error)
-      checkedUids.delete(uid)
+      console.log(error);
+      checkedUids.delete(uid);
     })
-    .finally(done)
-}
+    .finally(done);
+};
