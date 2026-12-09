@@ -3,5 +3,5 @@ export const hasMoreResults = (
   totalResults: number | null,
   loaded: number,
   page: { length: number },
-  pageSize: number,
-) => (totalResults === null ? page.length >= pageSize : totalResults > loaded);
+  pageSize: number
+) => (totalResults === null ? page.length >= pageSize : totalResults > loaded)
