@@ -5,7 +5,7 @@
 // `npm run test:rules`.
 import { test, before, beforeEach, after } from 'node:test'
 import { assertSucceeds, assertFails } from '@firebase/rules-unit-testing'
-import { doc, setDoc, getDoc, getDocs, updateDoc, deleteDoc, collection } from 'firebase/firestore'
+import { doc, setDoc, getDoc, getDocs, deleteDoc, collection } from 'firebase/firestore'
 import { A, B, C, profileData, setupEnv, seed } from './helpers.mjs'
 
 let env
