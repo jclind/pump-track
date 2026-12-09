@@ -70,3 +70,9 @@ test('parses two weight groups with kg units', () => {
   expect(weights[1].comment).toBe('')
   weights.forEach(({ weight }) => expect(Number.isNaN(weight)).toBe(false))
 })
+
+test('a line with no name keeps the parse and has an empty name', () => {
+  const parsed = parseExercise('100 5')
+  expect(parsed.name).toBe('')
+  expect(parsed.weights).toEqual([{ weight: 100, sets: [5], comment: '' }])
+})

@@ -1,12 +1,11 @@
 {
   "name": "pump-track",
-  "version": "1.9.2",
+  "version": "1.9.3",
   "private": true,
   "dependencies": {
     "@emotion/react": "^11.11.1",
     "@emotion/styled": "^11.11.0",
     "@mui/material": "^9.4.0",
-    "@sentry/react": "^11.21.0",
     "chart.js": "^4.6.2",
     "chartjs-adapter-moment": "^1.0.1",
     "firebase": "^12.19.0",
@@ -35,7 +34,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@sentry/cli": "^3.8.0",
+    "@firebase/rules-unit-testing": "5.0.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "~8.0.0",
     "@testing-library/react": "^16.3.3",
@@ -66,6 +65,9 @@
     "preview": "vite preview",
     "test": "vitest",
     "test:run": "vitest run",
-    "typecheck:test": "tsc -p tsconfig.test.json"
+    "typecheck:test": "tsc -p tsconfig.test.json",
+    "test:rules": "npx firebase emulators:exec --project demo-pump-track --only firestore \"node --test --test-concurrency=1 --test-reporter=spec \\\"tests/rules/*.test.mjs\\\"\"",
+    "test:functions": "npm --prefix functions run build && npx firebase emulators:exec --project demo-pump-track --only auth,firestore,functions \"node --test --test-concurrency=1 --test-reporter=spec \\\"tests/functions/*.test.mjs\\\"\"",
+    "test:migration": "npx firebase emulators:exec --project demo-pump-track --only firestore \"node --test --test-reporter=spec \\\"tests/migration/*.test.mjs\\\" && sh scripts/migration/run-test.sh\""
   }
 }

@@ -1,7 +1,7 @@
 import React from 'react'
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
-import * as Sentry from '@sentry/react'
+import ErrorBoundary from '../ErrorBoundary/ErrorBoundary'
 import ErrorFallback from './ErrorFallback'
 
 const Broken = (): React.ReactElement => {
@@ -19,9 +19,9 @@ describe('ErrorFallback', () => {
     })
     try {
       render(
-        <Sentry.ErrorBoundary fallback={<ErrorFallback />}>
+        <ErrorBoundary fallback={<ErrorFallback />}>
           <Broken />
-        </Sentry.ErrorBoundary>
+        </ErrorBoundary>
       )
       expect(screen.getByText('Something went wrong')).toBeTruthy()
       fireEvent.click(screen.getByRole('button', { name: 'Reload' }))
