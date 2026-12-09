@@ -35,6 +35,7 @@ import {
   JOURNAL_CAP,
   JOURNAL_KEY,
   JournalEntry,
+  RECHECK_MS,
   checkJournal,
   dismissFailed,
   getSyncSnapshot,
@@ -74,6 +75,11 @@ const entry = (e: Partial<JournalEntry>): JournalEntry => ({
 
 const seed = (entries: JournalEntry[]) =>
   localStorage.setItem(JOURNAL_KEY, JSON.stringify(entries))
+
+// The tab's start time as sync.ts saw it, close enough for the window
+// between JOURNAL_MIN_AGE_MS before it and the start itself.
+const loadedAt = Date.now()
+const tabStart = () => loadedAt
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
@@ -421,6 +427,44 @@ describe('startup check', () => {
     await flush()
     expect(toast.error).not.toHaveBeenCalled()
     expect(readJournal()).toHaveLength(1)
+  })
+
+  it('rechecks an entry from just before the tab started once, after RECHECK_MS', async () => {
+    const uid = nextUser()
+    const path = `usersData/${uid}/workouts/a`
+    // Written by another tab 1 s before this tab started.
+    seed([entry({ uid, path, writeId: 'mine', at: tabStart() - 1000 })])
+    h.server.set(path, { writeId: 'older' })
+    vi.useFakeTimers()
+    try {
+      checkJournal(uid)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(toast.error).not.toHaveBeenCalled()
+      expect(readJournal()).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(RECHECK_MS)
+      expect(toast.error).toHaveBeenCalledWith(
+        "A change from before the reload didn't save: Edit",
+        expect.anything()
+      )
+      expect(readJournal()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never rechecks an entry this tab wrote after it started', async () => {
+    const uid = nextUser()
+    const path = `usersData/${uid}/workouts/a`
+    seed([entry({ uid, path, writeId: 'mine', at: Date.now() })])
+    vi.useFakeTimers()
+    try {
+      checkJournal(uid)
+      await vi.advanceTimersByTimeAsync(RECHECK_MS * 2)
+      expect(toast.error).not.toHaveBeenCalled()
+      expect(readJournal()).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('runs once per user, so StrictMode double effects check once', async () => {

@@ -347,6 +347,33 @@ const entrySaved = async (entry: JournalEntry) => {
   return entry.kind === 'delete' ? !exists : exists && writeId === entry.writeId
 }
 
+// Checks each entry against the server and toasts the lost ones. An entry
+// that can't be read (offline, a server error) stays for the next start.
+const checkEntries = async (entries: JournalEntry[]) => {
+  const lost: string[] = []
+  for (const entry of entries) {
+    try {
+      if (!(await entrySaved(entry))) lost.push(entry.label)
+      removeEntry(entry.id)
+    } catch (error) {
+      console.log(error)
+    }
+  }
+  if (lost.length > 0) {
+    toast.error(
+      `A change from before the reload didn't save: ${[
+        ...new Set(lost),
+      ].join(', ')}`,
+      { position: 'bottom-center' }
+    )
+  }
+}
+
+// Entries from the last JOURNAL_MIN_AGE_MS before this tab started are
+// skipped at first, since another tab may still hold them. They get one more
+// check this long after the first one.
+export const RECHECK_MS = 5000
+
 // Runs once per signed-in user per tab, and never blocks rendering. The SDK
 // still holds writes queued before a reload. Once they drain, each leftover
 // journal entry for this user is checked against the server. With the
@@ -361,39 +388,43 @@ export const checkJournal = (uid: string) => {
     startupChecks -= 1
     emit()
   }
-  let drained: Promise<void>
-  try {
-    drained = waitForPendingWrites(db)
-  } catch (error) {
-    drained = Promise.reject(error)
+  const drain = () => {
+    try {
+      return waitForPendingWrites(db)
+    } catch (error) {
+      return Promise.reject(error)
+    }
   }
-  drained
+  drain()
     .then(async () => {
       if (auth?.currentUser?.uid !== uid) {
         checkedUids.delete(uid)
         return
       }
-      const entries = readJournal().filter(
-        e => e.uid === uid && e.at < tabStartedAt - JOURNAL_MIN_AGE_MS
+      const mine = readJournal().filter(e => e.uid === uid)
+      await checkEntries(
+        mine.filter(e => e.at < tabStartedAt - JOURNAL_MIN_AGE_MS)
       )
-      const lost: string[] = []
-      for (const entry of entries) {
-        try {
-          if (!(await entrySaved(entry))) lost.push(entry.label)
-          removeEntry(entry.id)
-        } catch (error) {
-          // Offline or a server error: keep the entry for the next start.
-          console.log(error)
-        }
-      }
-      if (lost.length > 0) {
-        toast.error(
-          `A change from before the reload didn't save: ${[
-            ...new Set(lost),
-          ].join(', ')}`,
-          { position: 'bottom-center' }
-        )
-      }
+      // Entries this tab wrote itself (at or after its start) are its own
+      // open writes, so they're never rechecked.
+      const skipped = new Set(
+        mine
+          .filter(
+            e =>
+              e.at >= tabStartedAt - JOURNAL_MIN_AGE_MS && e.at < tabStartedAt
+          )
+          .map(e => e.id)
+      )
+      if (skipped.size === 0) return
+      setTimeout(() => {
+        if (auth?.currentUser?.uid !== uid) return
+        drain()
+          .then(() => {
+            if (auth?.currentUser?.uid !== uid) return
+            return checkEntries(readJournal().filter(e => skipped.has(e.id)))
+          })
+          .catch((error: unknown) => console.log(error))
+      }, RECHECK_MS)
     })
     .catch((error: unknown) => {
       // A user change rejects the wait. That user's check runs again when
