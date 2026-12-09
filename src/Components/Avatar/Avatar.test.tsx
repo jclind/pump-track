@@ -28,6 +28,12 @@ describe('Avatar', () => {
     render(<Avatar username='blair' />)
     expect(screen.getByText('B')).toBeTruthy()
   })
+
+  it('uses the username when the display name is only spaces', () => {
+    render(<Avatar displayName='   ' username='blair' />)
+    expect(screen.getByRole('img', { name: 'blair' })).toBeTruthy()
+    expect(screen.getByText('B')).toBeTruthy()
+  })
 })
 
 describe('getInitials', () => {
@@ -35,5 +41,6 @@ describe('getInitials', () => {
     expect(getInitials('  mary  jane watson ')).toBe('MJ')
     expect(getInitials('', 'zed')).toBe('Z')
     expect(getInitials(null, null)).toBe('')
+    expect(getInitials('  ', ' blair ')).toBe('B')
   })
 })

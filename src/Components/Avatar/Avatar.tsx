@@ -8,12 +8,17 @@ type AvatarProps = {
   className?: string
 }
 
+// The name to show: the display name, or the username when the display name
+// is missing or only whitespace.
+const nameOf = (displayName?: string | null, username?: string | null) =>
+  displayName?.trim() || username?.trim() || ''
+
 // "Alex Tester" -> "AT", "blair" -> "B". Falls back to the username.
 export const getInitials = (
   displayName?: string | null,
   username?: string | null
 ) => {
-  const words = (displayName || username || '').trim().split(/\s+/)
+  const words = nameOf(displayName, username).split(/\s+/)
   const letters = words
     .filter(Boolean)
     .slice(0, 2)
@@ -25,7 +30,7 @@ export const getInitials = (
 // fails to load. Fills its container, so the container sets the size.
 const Avatar = ({ photoUrl, displayName, username, className }: AvatarProps) => {
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
-  const label = displayName || username || 'profile'
+  const label = nameOf(displayName, username) || 'profile'
 
   if (photoUrl && failedUrl !== photoUrl) {
     return (
