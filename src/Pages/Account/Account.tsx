@@ -14,7 +14,7 @@ import FriendStatusButton from '../../Components/FriendStatusButton/FriendStatus
 import LastWorkout from '../../Components/LastWorkout/LastWorkout'
 import NotFound from '../../Components/NotFound/NotFound'
 
-const Account = () => {
+const AccountPage = () => {
   const [userData, setUserData] = useState<UserProfileDataType | null>(null)
   const [numFriends, setNumFriends] = useState<number | null>(null)
   const [currUserIsAuthor, setCurrUserIsAuthor] = useState<boolean | null>(null)
@@ -109,6 +109,13 @@ const Account = () => {
       {currUserIsAuthor && <FriendsList />}
     </div>
   )
+}
+
+// Keyed by username, so one person's profile never shows at another's address
+// while theirs loads, or when it can't load offline.
+const Account = () => {
+  const { username } = useParams()
+  return <AccountPage key={username} />
 }
 
 export default Account

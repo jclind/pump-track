@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import FriendStatusButton from './FriendStatusButton'
 import {
   addFriend,
@@ -83,6 +83,32 @@ describe('FriendStatusButton', () => {
     await waitFor(() =>
       expect(screen.getByRole('button')).toHaveTextContent('accept request')
     )
+  })
+
+  it('a refused accept leaves a newer live status alone', async () => {
+    let refuse: (error: Error) => void = () => {}
+    vi.mocked(acceptFriendRequest).mockReturnValueOnce(
+      new Promise((_, reject) => {
+        refuse = reject
+      })
+    )
+    const LiveHarness = ({ live }: { live: FriendsStatusType }) => {
+      const [status, setStatus] = useState<FriendsStatusType | null>(live)
+      useEffect(() => setStatus(live), [live])
+      return (
+        <FriendStatusButton
+          friendshipStatus={status!}
+          setFriendshipStatus={setStatus}
+          accountUsername='sam'
+        />
+      )
+    }
+    const { rerender } = render(<LiveHarness live='incoming' />)
+    fireEvent.click(screen.getByRole('button'))
+    // Sam cancels the request before the accept is refused.
+    rerender(<LiveHarness live='not_friends' />)
+    await act(async () => refuse(new Error('changed')))
+    expect(screen.getByRole('button')).toHaveTextContent('add friend')
   })
 
   it('accepts an incoming request on click', async () => {

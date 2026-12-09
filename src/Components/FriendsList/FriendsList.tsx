@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react'
 import './FriendsList.scss'
 import {
-  acceptFriendRequest,
-  addFriend,
+  acceptFriendRequestFrom,
+  deleteFriendship,
   getSuggestedFriends,
-  cancelFriendRequest,
+  sendFriendRequestTo,
   statusWith,
   SuggestedFriendData,
   useFriendships,
@@ -37,18 +37,19 @@ const SuggestedFriend = ({
     e: React.MouseEvent<HTMLButtonElement, MouseEvent>
   ) => {
     e.preventDefault()
-    if (username) {
+    // By uid: looking a username up needs a connection.
+    if (uid) {
       if (status === 'friends') {
         return
       } else if (status === 'incoming') {
-        acceptFriendRequest(username).catch((err: any) => {
+        acceptFriendRequestFrom(uid).catch((err: any) => {
           toast.error(err?.message || String(err), {
             position: 'bottom-center',
           })
         })
       } else if (!requested) {
         setRequested(true)
-        addFriend(username).catch((err: any) => {
+        sendFriendRequestTo(uid).catch((err: any) => {
           toast.error(err?.message || String(err), {
             position: 'bottom-center',
           })
@@ -56,7 +57,7 @@ const SuggestedFriend = ({
         })
       } else {
         setRequested(false)
-        cancelFriendRequest(username).catch((err: any) => {
+        deleteFriendship(uid).catch((err: any) => {
           toast.error(err?.message || String(err), {
             position: 'bottom-center',
           })

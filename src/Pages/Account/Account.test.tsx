@@ -1,7 +1,7 @@
 import React from 'react'
 import { describe, it, expect, vi } from 'vitest'
-import { act, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import Account from './Account'
 import { getUserData } from '../../services/auth'
 import { FriendsStatusType } from '../../types'
@@ -121,5 +121,32 @@ describe('Account', () => {
 
     window.dispatchEvent(new Event('online'))
     expect(await screen.findByText('Kim')).toBeTruthy()
+  })
+
+  it("never shows one person's profile at another's address", async () => {
+    vi.mocked(getUserData).mockReset()
+    vi.mocked(getUserData).mockResolvedValueOnce({
+      username: 'kim',
+      displayName: 'Kim',
+      photoUrl: '',
+      createdAt: 0,
+      totalWorkouts: 0,
+      totalExercises: 0,
+    })
+    // The second profile can't load.
+    vi.mocked(getUserData).mockResolvedValueOnce(undefined)
+    render(
+      <MemoryRouter initialEntries={['/user/kim']}>
+        <Link to='/user/lee'>go</Link>
+        <Routes>
+          <Route path='/user/:username' element={<Account />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    await screen.findByText('Kim')
+    fireEvent.click(screen.getByText('go'))
+    await waitFor(() => expect(getUserData).toHaveBeenLastCalledWith('lee'))
+    await act(async () => {})
+    expect(screen.queryByText('Kim')).toBeNull()
   })
 })

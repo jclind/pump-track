@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   failNext: null as null | { op: string; error: unknown },
   profiles: {} as Record<string, Record<string, unknown>>,
   profileReads: 0,
+  lookupFails: false,
   pages: [] as { id: string; data: Record<string, unknown> }[][],
   serverPairs: new Set<string>(),
 }))
@@ -30,7 +31,7 @@ vi.mock('./firestore', () => ({
 }))
 vi.mock('./auth', () => ({
   getUIDFromUsername: async (username: string) =>
-    username === 'ghost' ? null : `uid-${username}`,
+    h.lookupFails ? undefined : username === 'ghost' ? null : `uid-${username}`,
 }))
 vi.mock('firebase/auth', () => ({
   onAuthStateChanged: (_auth: unknown, cb: (u: unknown) => void) => {
@@ -78,6 +79,7 @@ vi.mock('firebase/firestore', () => {
     },
     getDoc: async (ref: { path: string }) => {
       h.profileReads++
+      fail('getDoc')
       const data = h.profiles[ref.path.split('/')[1]]
       return { exists: () => !!data, data: () => data }
     },
@@ -107,6 +109,7 @@ vi.mock('firebase/firestore', () => {
 import {
   FRIEND_CHANGED,
   OFFLINE,
+  OFFLINE_READ,
   SAVE_FAILED,
   acceptFriendRequest,
   addFriend,
@@ -164,6 +167,7 @@ beforeEach(() => {
   h.authCallback = null
   h.currentUser = { uid: 'me' }
   h.failNext = null
+  h.lookupFails = false
   h.profiles = {}
   h.profileReads = 0
   h.pages = []
@@ -339,7 +343,7 @@ describe('listener store', () => {
   it('reports a listener error as a message', () => {
     setFriendshipsUser('me')
     h.listeners[0].error(coded('unavailable'))
-    expect(getFriendshipsState().error).toBe(OFFLINE)
+    expect(getFriendshipsState().error).toBe(OFFLINE_READ)
   })
 
   it('restarts a failed listener on the next subscribe and keeps the lists', () => {
@@ -374,7 +378,7 @@ describe('listener store', () => {
     expect(result.current).toEqual({
       list: null,
       loading: false,
-      error: OFFLINE,
+      error: OFFLINE_READ,
     })
   })
 
@@ -387,7 +391,19 @@ describe('listener store', () => {
     act(() => h.listeners[0].error(coded('unavailable')))
     await act(async () => {})
     expect(result.current.list).toHaveLength(1)
-    expect(result.current.error).toBe(OFFLINE)
+    expect(result.current.error).toBe(OFFLINE_READ)
+  })
+
+  it('useFriendList loads again when the signal returns', async () => {
+    setFriendshipsUser('me')
+    h.failNext = { op: 'getDoc', error: coded('unavailable') }
+    h.profiles = { a: { username: 'alex' } }
+    const { result } = renderHook(() => useFriendList('friends'))
+    act(() => push([pair('me', 'a', 'accepted')]))
+    await waitFor(() => expect(result.current.error).toBe(OFFLINE_READ))
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(result.current.list).toHaveLength(1))
+    expect(result.current.error).toBeNull()
   })
 
   it('a healthy listener is not restarted by a subscribe', () => {
@@ -419,6 +435,18 @@ describe('reads', () => {
     expect(result.current).toBeNull()
     rerender({ name: null })
     expect(result.current).toBeNull()
+  })
+
+  it('a status lookup that failed offline runs again online', async () => {
+    setFriendshipsUser('me')
+    push([pair('uid-kim', 'me')])
+    h.lookupFails = true
+    const { result } = renderHook(() => useFriendshipStatus('kim'))
+    await act(async () => {})
+    expect(result.current).toBeNull()
+    h.lookupFails = false
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(result.current).toBe('incoming'))
   })
 
   it("another user's friend count is their profile's numFriends", async () => {

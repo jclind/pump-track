@@ -5,9 +5,9 @@ import { MemoryRouter } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import FriendsList from './FriendsList'
 import {
-  acceptFriendRequest,
-  addFriend,
-  cancelFriendRequest,
+  acceptFriendRequestFrom,
+  sendFriendRequestTo,
+  deleteFriendship,
   getSuggestedFriends,
 } from '../../services/friends'
 import { FriendsStatusType } from '../../types'
@@ -24,7 +24,7 @@ const setStatus = (status: FriendsStatusType) =>
   })
 
 vi.mock('../../services/friends', async () => ({
-  acceptFriendRequest: vi.fn(async () => {}),
+  acceptFriendRequestFrom: vi.fn(async () => {}),
   useFriendships: await import('react').then(
     ({ useSyncExternalStore }) =>
       () =>
@@ -37,8 +37,8 @@ vi.mock('../../services/friends', async () => ({
         )
   ),
   statusWith: () => h.status,
-  addFriend: vi.fn(async () => {}),
-  cancelFriendRequest: vi.fn(async () => {}),
+  sendFriendRequestTo: vi.fn(async () => {}),
+  deleteFriendship: vi.fn(async () => {}),
   getSuggestedFriends: vi.fn(async () => [
     {
       uid: 'uid-sam',
@@ -70,11 +70,11 @@ describe('suggested friends', () => {
     renderList()
     fireEvent.click(await screen.findByText('Add'))
     expect(screen.getByText('Requested')).toBeTruthy()
-    expect(addFriend).toHaveBeenCalledWith('sam')
+    expect(sendFriendRequestTo).toHaveBeenCalledWith('uid-sam')
   })
 
   it('goes back to Add when the request fails', async () => {
-    vi.mocked(addFriend).mockRejectedValueOnce(new Error('offline'))
+    vi.mocked(sendFriendRequestTo).mockRejectedValueOnce(new Error('offline'))
     renderList()
     fireEvent.click(await screen.findByText('Add'))
 
@@ -83,7 +83,7 @@ describe('suggested friends', () => {
   })
 
   it('goes back to Requested when cancelling fails', async () => {
-    vi.mocked(cancelFriendRequest).mockRejectedValueOnce(new Error('offline'))
+    vi.mocked(deleteFriendship).mockRejectedValueOnce(new Error('offline'))
     renderList()
     fireEvent.click(await screen.findByText('Add'))
     fireEvent.click(screen.getByText('Requested'))
@@ -99,13 +99,13 @@ describe('suggested friends', () => {
 
     setStatus('friends')
     fireEvent.click(screen.getByText('Friends'))
-    expect(addFriend).not.toHaveBeenCalled()
+    expect(sendFriendRequestTo).not.toHaveBeenCalled()
 
     setStatus('not_friends')
     expect(screen.getByText('Add')).toBeTruthy()
 
     setStatus('incoming')
     fireEvent.click(screen.getByText('Accept'))
-    expect(acceptFriendRequest).toHaveBeenCalledWith('sam')
+    expect(acceptFriendRequestFrom).toHaveBeenCalledWith('uid-sam')
   })
 })

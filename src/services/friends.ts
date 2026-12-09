@@ -37,6 +37,7 @@ const NOT_SIGNED_IN = 'You need to be signed in to do that.'
 const USER_NOT_FOUND = "Couldn't find that user."
 export const FRIEND_CHANGED = 'That request changed on another device.'
 export const OFFLINE = "You're offline. This will save when you're back."
+export const OFFLINE_READ = "You're offline, so this didn't load."
 export const SAVE_FAILED = "Couldn't save that change. Try again later."
 
 export type Friendship = {
@@ -80,6 +81,10 @@ export const friendErrorMessage = (error: unknown) => {
   const message = (error as { message?: string } | null)?.message
   return message || String(error)
 }
+
+// The same for a list that couldn't load, where nothing is waiting to save.
+const loadErrorMessage = (error: unknown) =>
+  errorCode(error) === 'unavailable' ? OFFLINE_READ : friendErrorMessage(error)
 
 const toMillis = (value: unknown) =>
   value instanceof Timestamp
@@ -170,7 +175,7 @@ export const setFriendshipsUser = (uid: string | null) => {
       // Firestore ends a listener after an error. Forget it so the next
       // subscribe or setFriendshipsUser for this uid starts a new one.
       if (stopSnapshot === stop) stopSnapshot = null
-      setState({ ...state, ready: true, error: friendErrorMessage(error) })
+      setState({ ...state, ready: true, error: loadErrorMessage(error) })
     }
   )
   stopSnapshot = stop
@@ -275,6 +280,15 @@ export const useFriendList = (kind: ListKind) => {
   const pairs = store[kind]
   const [list, setList] = useState<CombinedFriendsData[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Goes up when the signal returns after a failed load, to load again.
+  const [tries, setTries] = useState(0)
+
+  useEffect(() => {
+    if (!error) return
+    const onOnline = () => setTries(n => n + 1)
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
+  }, [error])
 
   // A first snapshot that failed leaves the store ready with no pairs. That
   // isn't an empty list, so the list stays null and the error shows. A later
@@ -293,12 +307,12 @@ export const useFriendList = (kind: ListKind) => {
       })
       .catch(err => {
         console.log(err)
-        if (live) setError(friendErrorMessage(err))
+        if (live) setError(loadErrorMessage(err))
       })
     return () => {
       live = false
     }
-  }, [pairs, store.ready, neverLoaded])
+  }, [pairs, store.ready, neverLoaded, tries])
 
   return {
     list,
@@ -464,11 +478,17 @@ export const useFriendshipStatus = (
   useEffect(() => {
     if (!username) return
     let live = true
-    getUIDFromUsername(username).then(uid => {
-      if (live && uid) setFound({ username, uid })
-    })
+    const look = () => {
+      getUIDFromUsername(username).then(uid => {
+        if (live && uid) setFound({ username, uid })
+      })
+    }
+    look()
+    // A lookup that failed offline runs again once the signal is back.
+    window.addEventListener('online', look)
     return () => {
       live = false
+      window.removeEventListener('online', look)
     }
   }, [username])
 
