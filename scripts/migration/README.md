@@ -50,7 +50,7 @@ Stop if any `--verify` fails. Stop the emulator afterward; it keeps nothing.
 `PROJECT` is the default project in `.firebaserc`. `BACKUP` is a new folder outside the repo, like `../pump-backup-<date>`. Run each step as its own command, in a quiet evening window.
 
 1. `gcloud auth application-default login` with the account that owns the project. Only when the next steps are ready.
-2. Rehearse on the latest backup (above).
+2. Take a backup to rehearse on, `node scripts/migration/backup.mjs --prod --out <a new folder>`, then rehearse on it (above). Step 4 takes the real one.
 3. Compare the live ruleset with the repo's `firestore.rules`, then `npx firebase deploy --only firestore:rules,firestore:indexes --project $PROJECT`. Wait until `npx firebase firestore:indexes --project $PROJECT` shows the `friendships` index ready. After an earlier rollback, deploy only `firestore:indexes` here and keep the freeze rules until step 7 is done: a new-client tab left open since then could write a friendship that step 7 deletes.
 4. `node scripts/migration/backup.mjs --prod --out "$BACKUP"`. Check `counts.json`.
 5. `npx firebase deploy --only functions:onFriendshipWritten,functions:onWorkoutWritten,functions:onExerciseCreated,functions:onExerciseDeleted,functions:addFriend,functions:acceptFriendRequest,functions:removeFriend,functions:removeIncomingRequest,functions:removeOutgoingRequest,functions:getFriendshipStatus,functions:getSuggestedFriends,functions:getUsersFriendData,functions:setUsername,functions:updateActivity,functions:updateTotalWorkoutsAndExercises --project $PROJECT`. Note the time it finishes.
@@ -85,7 +85,7 @@ Each step is its own command, in this order. Friend writes stop first, the data 
    npm ci --prefix /tmp/pump-rollback/functions
    (cd /tmp/pump-rollback && "$OLDPWD/node_modules/.bin/firebase" deploy --only functions:addFriend,functions:acceptFriendRequest,functions:removeFriend,functions:removeIncomingRequest,functions:removeOutgoingRequest,functions:getFriendshipStatus,functions:getSuggestedFriends,functions:getUsersFriendData,functions:setUsername,functions:updateActivity,functions:updateTotalWorkoutsAndExercises --project $PROJECT)
    ```
-9. Old client back: in Netlify, publish the previous `prod` deploy (1.9.2, `fb37c01`), or revert the promotion PR.
+9. Old client back: in Netlify, publish the last `prod` deploy from before the cutover (1.9.5, `0741cf5`), or revert the promotion PR. Not `fb37c01`: that commit is right for the functions in step 8, but its client is older.
 10. Totals: wait 2 minutes, then `node scripts/migration/migrate.mjs --prod --recount-profiles --totals-only --backup "$BACKUP"` (take a new backup first if it's over 6 hours old). Run it again a day later.
 11. The freeze rules stay until the next cutover's step 7. Deploy `fb37c01`'s rules with `--only firestore:rules` only if a rules bug caused the rollback.
 12. `friendships` docs stay in place, unused. The next `--apply` sees `lastRun: 'reverse'` and rebuilds every pair from the old model.
