@@ -48,16 +48,28 @@ const showError = (error: unknown) => {
 
 const normalizeTitle = (title: string) => title.toLowerCase().trim()
 
-// Title counts and profile totals are updated after the workout itself is
-// saved. If that follow-up fails, the save still happened, so log it and
-// don't report the whole action as failed.
-const afterSave = async (followUp: () => Promise<void>) => {
-  try {
-    await followUp()
-  } catch (error) {
-    console.log(error)
-  }
+// Title counts and profile totals, worked out once the data itself is saved.
+// They run in the background, since the totals call can take seconds on a
+// cold start and nothing on screen waits for it. One at a time and in order,
+// so an add and a delete right after it can't land the wrong way round. The
+// save already happened, so a failure is logged and not shown.
+let followUps: Promise<void> = Promise.resolve()
+
+const afterSave = (followUp: () => Promise<void>) => {
+  const uid = auth?.currentUser?.uid
+  followUps = followUps.then(async () => {
+    // Signed out, or someone else signed in, while this one waited.
+    if (auth?.currentUser?.uid !== uid) return
+    try {
+      await followUp()
+    } catch (error) {
+      console.log(error)
+    }
+  })
 }
+
+// For tests.
+export const followUpsDone = () => followUps
 
 // A write with no data is a delete.
 type PendingWrite = { ref: DocumentReference; data?: DocumentData }
@@ -140,7 +152,7 @@ export const addWorkout = async (
         { ref: workoutDocRef, data: { ...workoutData } },
         ...writes,
       ])
-      await afterSave(async () => {
+      afterSave(async () => {
         await updateUniqueTitles('workoutTitles', workoutTitle)
         await updateUniqueTitles('exerciseTitles', titles)
         await updateTotalWorkoutsAndExercises(1, titles.length)
@@ -198,7 +210,7 @@ export const importWorkouts = async (
   })
 
   await commitInChunks(writes)
-  await afterSave(async () => {
+  afterSave(async () => {
     await updateUniqueTitles('workoutTitles', workoutTitles)
     await updateUniqueTitles('exerciseTitles', exerciseTitles)
     await updateTotalWorkoutsAndExercises(
@@ -235,7 +247,7 @@ export const deleteWorkout = async (workoutID: string) => {
   })
 
   await commitInChunks(writes)
-  await afterSave(async () => {
+  afterSave(async () => {
     await updateUniqueTitles('workoutTitles', null, workoutName)
     await updateUniqueTitles('exerciseTitles', null, exerciseTitles)
     await updateTotalWorkoutsAndExercises(
@@ -555,7 +567,7 @@ export const updateExercise = async (
   if (!name) {
     if (existing.exists()) {
       await deleteDoc(exerciseDocRef)
-      await afterSave(() => updateTotalWorkoutsAndExercises(0, -1))
+      afterSave(() => updateTotalWorkoutsAndExercises(0, -1))
     }
   } else if (existing.exists()) {
     await updateDoc(exerciseDocRef, {
@@ -573,11 +585,11 @@ export const updateExercise = async (
       index,
       maxWeight,
     })
-    await afterSave(() => updateTotalWorkoutsAndExercises(0, 1))
+    afterSave(() => updateTotalWorkoutsAndExercises(0, 1))
   }
 
   if (name !== (oldName ?? '')) {
-    await afterSave(() =>
+    afterSave(() =>
       updateUniqueTitles('exerciseTitles', name || null, oldName)
     )
   }
@@ -601,7 +613,7 @@ export const updateWorkout = async (
   await updateDoc(workoutDocRef, data)
   if (data.name && data.name !== normalizeTitle(currWorkoutData.name)) {
     const newName = data.name
-    await afterSave(() =>
+    afterSave(() =>
       updateUniqueTitles('workoutTitles', newName, currWorkoutData.name)
     )
   }
