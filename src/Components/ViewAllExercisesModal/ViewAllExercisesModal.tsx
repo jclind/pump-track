@@ -3,6 +3,9 @@ import Modal from 'react-modal'
 import './ViewAllExercisesModal.scss'
 import { ExercisesServerDataType } from '../../types'
 import { queryAllSingleExercise } from '../../services/tracker'
+import { hasMoreResults } from '../../util/hasMoreResults'
+
+const EXERCISES_PER_PAGE = 5
 import { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore'
 import { getDataFromExercise } from '../../util/getDataFromExercise'
 import { formatDateToString } from '../../util/dateUtil'
@@ -59,13 +62,20 @@ const ViewAllExercisesModal = ({
   const getNextExercises = () => {
     if (exerciseName) {
       setMoreLoading(true)
-      queryAllSingleExercise(exerciseName, 5, lastQueryDoc)
+      queryAllSingleExercise(exerciseName, EXERCISES_PER_PAGE, lastQueryDoc)
         .then(res => {
           if (res) {
             const updatedExercises = [...data, ...res.data]
             setLastQueryDoc(res.lastDoc)
             setData(updatedExercises)
-            setIsMoreData(res.totalResults > updatedExercises.length)
+            setIsMoreData(
+              hasMoreResults(
+                res.totalResults,
+                updatedExercises.length,
+                res.data,
+                EXERCISES_PER_PAGE
+              )
+            )
           }
           setMoreLoading(false)
         })

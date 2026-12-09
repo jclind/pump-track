@@ -9,6 +9,9 @@ import {
   updateExercise,
   updateWorkout,
 } from '../../services/tracker'
+import { hasMoreResults } from '../../util/hasMoreResults'
+
+const WORKOUTS_PER_PAGE = 15
 import { formatDateToString } from '../../util/dateUtil'
 import { parseExercise } from '../../util/parseExercise'
 import { BsChevronCompactDown } from 'react-icons/bs'
@@ -169,7 +172,7 @@ const WorkoutList = ({
     newQuery: boolean = false
   ) => {
     setMoreLoading(true)
-    getWorkouts(15, lastDoc, nameFilter)
+    getWorkouts(WORKOUTS_PER_PAGE, lastDoc, nameFilter)
       .then(res => {
         if (res?.data) {
           const updatedWorkoutList = newQuery
@@ -177,7 +180,14 @@ const WorkoutList = ({
             : [...workoutList, ...res.data]
           setWorkoutList(updatedWorkoutList)
           setLastDoc(res.lastDoc)
-          setIsMoreData(res.totalResults > updatedWorkoutList.length)
+          setIsMoreData(
+            hasMoreResults(
+              res.totalResults,
+              updatedWorkoutList.length,
+              res.data,
+              WORKOUTS_PER_PAGE
+            )
+          )
         }
       })
       .catch((error: unknown) => {
