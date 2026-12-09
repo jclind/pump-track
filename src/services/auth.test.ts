@@ -79,7 +79,7 @@ vi.mock('firebase/firestore', () => ({
   query: vi.fn(),
   where: vi.fn(),
   serverTimestamp: vi.fn(() => 'SERVER_TIME'),
-  updateDoc: vi.fn(),
+  updateDoc: vi.fn(async () => {}),
   writeBatch: vi.fn(() => {
     const writes: [Ref, Record<string, unknown>][] = []
     return {
@@ -429,9 +429,36 @@ describe('updateUserActivity', () => {
     vi.mocked(updateDoc).mockRejectedValueOnce(new Error('offline'))
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     await updateUserActivity()
+    await tick()
     log.mockRestore()
     expect(toast.error).not.toHaveBeenCalled()
     await updateUserActivity()
     expect(updateDoc).toHaveBeenCalledTimes(2)
+  })
+
+  it('resolves without waiting for the server to ack the stamp', async () => {
+    ;(auth as { currentUser: unknown }).currentUser = { uid: 'u1' }
+    vi.mocked(updateDoc).mockReturnValueOnce(new Promise<void>(() => {}))
+    let done = false
+    void updateUserActivity().then(() => (done = true))
+    await tick()
+    expect(updateDoc).toHaveBeenCalledTimes(1)
+    expect(done).toBe(true)
+  })
+
+  it('never throws when localStorage throws', async () => {
+    ;(auth as { currentUser: unknown }).currentUser = { uid: 'u1' }
+    const get = vi
+      .spyOn(Storage.prototype, 'getItem')
+      .mockImplementation(() => {
+        throw new Error('SecurityError')
+      })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      await expect(updateUserActivity()).resolves.toBeUndefined()
+    } finally {
+      get.mockRestore()
+      log.mockRestore()
+    }
   })
 })

@@ -243,23 +243,36 @@ export const getUIDFromUsername = async (username: string) => {
 
 // Stamps lastActiveAt at most once an hour per device. A profile from before
 // this field gets it on the first stamp. A lost stamp harms nothing, so a
-// failure shows no message.
+// failure shows no message. The write starts without an await: with the
+// persistent cache it settles only on server ack, and a workout save must not
+// wait for that.
 const ACTIVITY_INTERVAL_MS = 60 * 60 * 1000
+
+const clearStamp = (key: string) => {
+  try {
+    localStorage.removeItem(key)
+  } catch {
+    // Storage off or full; the next call stamps again anyway.
+  }
+}
 
 export const updateUserActivity = async () => {
   const uid = auth?.currentUser?.uid
   if (!uid) return
   const key = `${PUMP_TRACK_LS_ACTIVITY}:${uid}`
-  const last = Number(localStorage.getItem(key))
-  const now = Date.now()
-  if (last && now - last < ACTIVITY_INTERVAL_MS && last <= now) return
-  localStorage.setItem(key, String(now))
   try {
-    await updateDoc(doc(db, 'userProfileData', uid), {
+    const last = Number(localStorage.getItem(key))
+    const now = Date.now()
+    if (last && now - last < ACTIVITY_INTERVAL_MS && last <= now) return
+    localStorage.setItem(key, String(now))
+    updateDoc(doc(db, 'userProfileData', uid), {
       lastActiveAt: serverTimestamp(),
+    }).catch(error => {
+      clearStamp(key)
+      console.log(error)
     })
   } catch (error) {
-    localStorage.removeItem(key)
+    clearStamp(key)
     console.log(error)
   }
 }
