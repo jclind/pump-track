@@ -11,6 +11,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -353,23 +354,30 @@ export const acceptFriendRequest = async (friendUsername: string) => {
 }
 
 // Cancel, decline, and remove are all one delete. The rules refuse a delete
-// of a pair that's already gone, so that refusal counts as done when the
-// listener no longer shows the pair (a double click, or another tab).
+// of a pair that's already gone (a double click, or another tab). The local
+// cache drops the pair before the refusal comes back, so the listener can't
+// tell a gone pair from a refused one. Ask the server instead: the refusal
+// counts as done only if the server says the pair is absent. A member may
+// read a missing pair, so this read is allowed.
 export const deleteFriendship = async (friendUID: string) => {
   const uid = requireUid()
   const pairId = pairOf(uid, friendUID)
+  const ref = doc(db, 'friendships', pairId)
   try {
-    await deleteDoc(doc(db, 'friendships', pairId))
+    await deleteDoc(ref)
   } catch (error) {
-    const shown = [...state.friends, ...state.incoming, ...state.outgoing]
-    if (
-      errorCode(error) === 'permission-denied' &&
-      state.uid === uid &&
-      !shown.some(p => p.pairId === pairId)
-    ) {
-      return
-    }
     console.log(error)
+    if (errorCode(error) === 'permission-denied') {
+      const gone = await getDocFromServer(ref).then(
+        snap => !snap.exists(),
+        readError => {
+          console.log(readError)
+          return false
+        }
+      )
+      if (gone) return
+      throw new Error(FRIEND_CHANGED, { cause: error })
+    }
     throw new Error(friendErrorMessage(error), { cause: error })
   }
 }

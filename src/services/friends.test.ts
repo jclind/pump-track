@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   profiles: {} as Record<string, Record<string, unknown>>,
   profileReads: 0,
   pages: [] as { id: string; data: Record<string, unknown> }[][],
+  serverPairs: new Set<string>(),
 }))
 
 vi.mock('./firestore', () => ({
@@ -79,6 +80,11 @@ vi.mock('firebase/firestore', () => {
       h.profileReads++
       const data = h.profiles[ref.path.split('/')[1]]
       return { exists: () => !!data, data: () => data }
+    },
+    getDocFromServer: async (ref: { path: string }) => {
+      fail('serverGet')
+      const exists = h.serverPairs.has(ref.path.split('/')[1])
+      return { exists: () => exists, data: () => (exists ? {} : undefined) }
     },
     getDocs: async () => {
       const page = h.pages.shift() ?? []
@@ -158,6 +164,7 @@ beforeEach(() => {
   h.profiles = {}
   h.profileReads = 0
   h.pages = []
+  h.serverPairs = new Set()
 })
 
 describe('pairOf', () => {
@@ -232,18 +239,30 @@ describe('writes', () => {
 })
 
 describe('delete of a gone pair', () => {
-  it('counts as done when the listener no longer shows the pair', async () => {
+  // The local cache drops the pair before a refused delete rejects, so the
+  // listener never shows it here. Only the server read decides.
+  it('throws when refused and the server still has the pair', async () => {
+    setFriendshipsUser('me')
+    push([])
+    h.serverPairs.add(pairOf('me', 'uid-sam'))
+    h.failNext = { op: 'delete', error: coded('permission-denied') }
+    await expect(removeFriend('uid-sam')).rejects.toThrow(FRIEND_CHANGED)
+  })
+
+  it('counts as done when refused and the server has no pair', async () => {
     setFriendshipsUser('me')
     push([])
     h.failNext = { op: 'delete', error: coded('permission-denied') }
     await expect(removeFriend('uid-sam')).resolves.toBeUndefined()
   })
 
-  it('still fails when the listener shows the pair', async () => {
+  it('throws when refused and the server read fails', async () => {
     setFriendshipsUser('me')
-    push([pair('me', 'uid-sam', 'accepted')])
+    push([])
     h.failNext = { op: 'delete', error: coded('permission-denied') }
-    await expect(removeFriend('uid-sam')).rejects.toThrow(FRIEND_CHANGED)
+    const removing = removeFriend('uid-sam')
+    h.failNext = { op: 'serverGet', error: coded('unavailable') }
+    await expect(removing).rejects.toThrow(FRIEND_CHANGED)
   })
 })
 
