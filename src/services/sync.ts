@@ -42,7 +42,8 @@ type SaveOptions = {
   // The message for a refusal, in the late toast and the status line.
   message?: (error: unknown) => string
   // A refusal this returns true for counts as done (a gone friend pair).
-  ignoreError?: (error: unknown) => boolean
+  // It may read the server first, so it can return a promise.
+  ignoreError?: (error: unknown) => boolean | Promise<boolean>
 }
 
 export type SyncState = 'saved' | 'saving' | 'offline' | 'failed'
@@ -194,9 +195,15 @@ const track = (write: SyncWrite, opts: SaveOptions): Promise<void> => {
       if (failure?.label === opts.label) failure = null
       emit()
     },
-    (error: unknown) => {
+    async (error: unknown) => {
       settle()
-      if (opts.ignoreError?.(error)) {
+      let ignore = false
+      try {
+        ignore = (await opts.ignoreError?.(error)) ?? false
+      } catch (checkError) {
+        console.log(checkError)
+      }
+      if (ignore) {
         emit()
         return
       }

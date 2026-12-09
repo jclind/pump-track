@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
   profiles: {} as Record<string, Record<string, unknown>>,
   profileReads: 0,
   pages: [] as { id: string; data: Record<string, unknown> }[][],
+  serverPairs: new Set<string>(),
 }))
 
 vi.mock('./firestore', () => ({
@@ -79,6 +80,11 @@ vi.mock('firebase/firestore', () => {
       h.profileReads++
       const data = h.profiles[ref.path.split('/')[1]]
       return { exists: () => !!data, data: () => data }
+    },
+    getDocFromServer: async (ref: { path: string }) => {
+      fail('serverGet')
+      const exists = h.serverPairs.has(ref.path.split('/')[1])
+      return { exists: () => exists, data: () => (exists ? {} : undefined) }
     },
     getDocs: async () => {
       const page = h.pages.shift() ?? []
@@ -158,6 +164,7 @@ beforeEach(() => {
   h.profiles = {}
   h.profileReads = 0
   h.pages = []
+  h.serverPairs = new Set()
 })
 
 describe('pairOf', () => {
@@ -232,18 +239,30 @@ describe('writes', () => {
 })
 
 describe('delete of a gone pair', () => {
-  it('counts as done when the listener no longer shows the pair', async () => {
+  // The local cache drops the pair before a refused delete rejects, so the
+  // listener never shows it here. Only the server read decides.
+  it('throws when refused and the server still has the pair', async () => {
+    setFriendshipsUser('me')
+    push([])
+    h.serverPairs.add(pairOf('me', 'uid-sam'))
+    h.failNext = { op: 'delete', error: coded('permission-denied') }
+    await expect(removeFriend('uid-sam')).rejects.toThrow(FRIEND_CHANGED)
+  })
+
+  it('counts as done when refused and the server has no pair', async () => {
     setFriendshipsUser('me')
     push([])
     h.failNext = { op: 'delete', error: coded('permission-denied') }
     await expect(removeFriend('uid-sam')).resolves.toBeUndefined()
   })
 
-  it('still fails when the listener shows the pair', async () => {
+  it('throws when refused and the server read fails', async () => {
     setFriendshipsUser('me')
-    push([pair('me', 'uid-sam', 'accepted')])
+    push([])
     h.failNext = { op: 'delete', error: coded('permission-denied') }
-    await expect(removeFriend('uid-sam')).rejects.toThrow(FRIEND_CHANGED)
+    const removing = removeFriend('uid-sam')
+    h.failNext = { op: 'serverGet', error: coded('unavailable') }
+    await expect(removing).rejects.toThrow(FRIEND_CHANGED)
   })
 })
 
@@ -319,6 +338,36 @@ describe('listener store', () => {
     h.listeners[0].error(coded('unavailable'))
     expect(getFriendshipsState().error).toBe(OFFLINE)
   })
+
+  it('restarts a failed listener on the next subscribe and keeps the lists', () => {
+    setFriendshipsUser('me')
+    push([pair('me', 'a', 'accepted')])
+    h.listeners[0].error(coded('unavailable'))
+    expect(live()).toHaveLength(1) // the mock doesn't stop it; Firestore does
+    h.listeners[0].stopped = true
+    subscribeFriendships(() => {})
+    expect(live().map(l => l.uid)).toEqual(['me'])
+    expect(getFriendshipsState().friends.map(p => p.other)).toEqual(['a'])
+    push([pair('me', 'a', 'accepted'), pair('me', 'b', 'accepted')])
+    expect(getFriendshipsState().friends).toHaveLength(2)
+    expect(getFriendshipsState().error).toBeNull()
+  })
+
+  it('restarts a failed listener when the same user is set again', () => {
+    setFriendshipsUser('me')
+    push([pair('me', 'a', 'accepted')])
+    h.listeners[0].error(coded('unavailable'))
+    h.listeners[0].stopped = true
+    setFriendshipsUser('me')
+    expect(live().map(l => l.uid)).toEqual(['me'])
+    expect(getFriendshipsState().friends.map(p => p.other)).toEqual(['a'])
+  })
+
+  it('a healthy listener is not restarted by a subscribe', () => {
+    setFriendshipsUser('me')
+    subscribeFriendships(() => {})
+    expect(h.listeners).toHaveLength(1)
+  })
 })
 
 describe('reads', () => {
@@ -333,6 +382,23 @@ describe('reads', () => {
   it("another user's friend count is their profile's numFriends", async () => {
     h.profiles = { 'uid-sam': { username: 'sam', numFriends: 7 } }
     expect(await getNumberOfFriends('sam')).toBe(7)
+  })
+
+  it("another user's friend count skips the profile cache", async () => {
+    h.profiles = { 'uid-sam': { username: 'sam', numFriends: 7 } }
+    setFriendshipsUser('me')
+    await combineWithProfiles([
+      {
+        pairId: 'me_uid-sam',
+        other: 'uid-sam',
+        status: 'accepted',
+        requester: 'me',
+        recipient: 'uid-sam',
+        date: 1,
+      },
+    ])
+    h.profiles = { 'uid-sam': { username: 'sam', numFriends: 8 } }
+    expect(await getNumberOfFriends('sam')).toBe(8)
   })
 
   it('own friend count comes from the listener', async () => {

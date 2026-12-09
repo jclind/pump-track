@@ -11,6 +11,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -125,20 +126,23 @@ const setState = (next: FriendshipsState) => {
 
 // Points the store at a user. A new uid, or null on sign-out, drops the old
 // listener and every cached pair and profile first, so one user's friends
-// never show for another.
+// never show for another. The same uid with no listener (it failed) only
+// restarts the listener and keeps the lists already shown.
 export const setFriendshipsUser = (uid: string | null) => {
   if (state.uid === uid && (uid === null || stopSnapshot)) return
   stopSnapshot?.()
   stopSnapshot = null
-  profileCache = new Map()
-  setState(emptyState(uid))
+  if (state.uid !== uid) {
+    profileCache = new Map()
+    setState(emptyState(uid))
+  }
   if (!uid) return
 
   const q = query(
     collection(db, 'friendships'),
     where('users', 'array-contains', uid)
   )
-  stopSnapshot = onSnapshot(
+  const stop = onSnapshot(
     q,
     snapshot => {
       // A late snapshot from a listener we already dropped.
@@ -162,9 +166,13 @@ export const setFriendshipsUser = (uid: string | null) => {
     error => {
       if (state.uid !== uid) return
       console.log(error)
+      // Firestore ends a listener after an error. Forget it so the next
+      // subscribe or setFriendshipsUser for this uid starts a new one.
+      if (stopSnapshot === stop) stopSnapshot = null
       setState({ ...state, ready: true, error: friendErrorMessage(error) })
     }
   )
+  stopSnapshot = stop
 }
 
 const ensureStarted = () => {
@@ -186,6 +194,8 @@ export const resetFriendshipsStore = () => {
 
 export const subscribeFriendships = (fn: () => void) => {
   ensureStarted()
+  // Restart a listener that ended with an error.
+  if (state.uid && !stopSnapshot) setFriendshipsUser(state.uid)
   subscribers.add(fn)
   return () => {
     subscribers.delete(fn)
@@ -372,19 +382,26 @@ export const acceptFriendRequest = async (friendUsername: string) => {
 }
 
 // Cancel, decline, and remove are all one delete. The rules refuse a delete
-// of a pair that's already gone, so that refusal counts as done when the
-// listener no longer shows the pair (a double click, or another tab).
+// of a pair that's already gone (a double click, or another tab). The local
+// cache drops the pair before the refusal comes back, so the listener can't
+// tell a gone pair from a refused one. Ask the server instead: the refusal
+// counts as done only if the server says the pair is absent. A member may
+// read a missing pair, so this read is allowed.
 export const deleteFriendship = async (friendUID: string) => {
   const uid = requireUid()
   const pairId = pairOf(uid, friendUID)
   const ref = doc(db, 'friendships', pairId)
-  // Checked when the refusal arrives, even after the button moved on.
-  const gone = (error: unknown) => {
-    const shown = [...state.friends, ...state.incoming, ...state.outgoing]
-    return (
-      errorCode(error) === 'permission-denied' &&
-      state.uid === uid &&
-      !shown.some(p => p.pairId === pairId)
+  // A refused delete counts as done only if the server has no pair (a
+  // double click, or another tab). Checked when the refusal arrives, even
+  // after the button moved on.
+  const gone = async (error: unknown) => {
+    if (errorCode(error) !== 'permission-denied') return false
+    return getDocFromServer(ref).then(
+      snap => !snap.exists(),
+      readError => {
+        console.log(readError)
+        return false
+      }
     )
   }
   await write(
@@ -430,15 +447,17 @@ export const getFriendshipStatus = async (
 }
 
 // Own count comes from the listener. Another user's count is the
-// trigger-kept `numFriends` on their profile.
+// trigger-kept `numFriends` on their profile, read fresh each time.
 export const getNumberOfFriends = async (username: string | null = null) => {
   try {
     const me = auth?.currentUser?.uid
     const uid = username ? await getUIDFromUsername(username) : me
     if (!uid) return undefined
     if (uid === me) return (await whenReady()).friends.length
-    const profile = await getProfile(uid)
-    return (profile as { numFriends?: number } | null)?.numFriends ?? 0
+    // Read fresh: the session profile cache would show a stale count.
+    const snap = await getDoc(doc(db, 'userProfileData', uid))
+    const profile = snap.data() as { numFriends?: number } | undefined
+    return profile?.numFriends ?? 0
   } catch (error) {
     console.log(error)
     return undefined
