@@ -184,6 +184,13 @@ test('older account with its username only in usernames: the email links to that
 
 test('recount error is rethrown after the email step', async () => {
   const pending = { users: ['t-h', 't-i'], requester: 't-h', recipient: 't-i', status: 'pending' }
+  // The accepted pair doc exists, as it would on a real retry. Its own
+  // trigger recounts, so wait for that, then zero the counts by hand. Only a
+  // recount in the replay below can bring them back to 1.
+  await db.doc(`friendships/${pair('t-h', 't-i')}`).set({ ...pending, status: 'accepted' })
+  await until(async () => ({ ok: (await profile('t-h')).numFriends === 1 && (await profile('t-i')).numFriends === 1 }))
+  await settle()
+  await Promise.all(['t-h', 't-i'].map(u => db.doc(`userProfileData/${u}`).update({ numFriends: 0 })))
   const failing = async () => { throw new Error('recount failed') }
   await assert.rejects(
     fns.handleFriendshipChange('recount-error', pending, { ...pending, status: 'accepted' }, failing),
@@ -194,6 +201,8 @@ test('recount error is rethrown after the email step', async () => {
   // The retry recounts and finds the mail doc, so it sends nothing twice.
   await fns.handleFriendshipChange('recount-error', pending, { ...pending, status: 'accepted' })
   assert.equal(await mailCount(m => m.to[0] === email('t-h')), 1)
+  assert.equal((await profile('t-h')).numFriends, 1)
+  assert.equal((await profile('t-i')).numFriends, 1)
 })
 
 test('event older than 2 h dropped with a log line', async () => {
