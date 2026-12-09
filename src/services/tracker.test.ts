@@ -385,8 +385,11 @@ describe('chunks on workout boundaries', () => {
     }
   })
 
-  it('shows a toast when a chunk is refused after the import returned', async () => {
+  it('shows the failed chip, not a toast, when a chunk is refused after the import returned', async () => {
     const toast = (await import('react-hot-toast')).default
+    const { getSyncSnapshot, resetSync } = await import('./sync')
+    // Earlier tests leave offline writes open, which would hide the chip.
+    resetSync()
     setOnline(false)
     fake.state.openAfter = 0
 
@@ -394,7 +397,11 @@ describe('chunks on workout boundaries', () => {
     fake.openCommits[0].reject(new Error('permission-denied'))
     await new Promise(resolve => setTimeout(resolve, 0))
 
-    expect(toast.error).toHaveBeenCalledWith(
+    expect(getSyncSnapshot()).toMatchObject({
+      state: 'failed',
+      label: 'Import',
+    })
+    expect(toast.error).not.toHaveBeenCalledWith(
       expect.stringContaining("Import didn't save"),
       expect.anything()
     )
