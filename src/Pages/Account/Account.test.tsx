@@ -140,7 +140,7 @@ describe('Account', () => {
       totalWorkouts: 41,
       totalExercises: 0,
     }
-    let send: (profile: UserProfileDataType) => void = () => {}
+    let send: ((profile: UserProfileDataType) => void) | undefined
     const stop = vi.fn()
     vi.mocked(getUserData).mockReset()
     vi.mocked(getUserData).mockResolvedValueOnce(sam)
@@ -156,8 +156,10 @@ describe('Account', () => {
       </MemoryRouter>
     )
     expect(await screen.findByText('41')).toBeTruthy()
+    // The count can show before the page starts watching the profile.
+    await waitFor(() => expect(send).toBeTypeOf('function'))
 
-    act(() => send({ ...sam, totalWorkouts: 42 }))
+    act(() => send!({ ...sam, totalWorkouts: 42 }))
     expect(screen.getByText('42')).toBeTruthy()
     expect(screen.queryByText('41')).toBeNull()
 
