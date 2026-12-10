@@ -9,6 +9,9 @@ import {
   updateExercise,
   updateWorkout,
 } from '../../services/tracker'
+import { hasMoreResults } from '../../util/hasMoreResults'
+
+const WORKOUTS_PER_PAGE = 15
 import { formatDateToString } from '../../util/dateUtil'
 import { parseExercise } from '../../util/parseExercise'
 import NotInHistory from '../NotInHistory/NotInHistory'
@@ -137,6 +140,9 @@ const WorkoutList = ({
   setWorkoutList,
   setLoading,
 }: WorkoutListProps) => {
+  // Workout ids with a delete in flight. A second click before the first
+  // settles would decrement the titles twice.
+  const deletingIds = useRef(new Set<string>())
   const [lastDoc, setLastDoc] = useState<QueryDocumentSnapshot<
     DocumentData,
     DocumentData
@@ -177,7 +183,7 @@ const WorkoutList = ({
     newQuery: boolean = false
   ) => {
     setMoreLoading(true)
-    getWorkouts(15, lastDoc, nameFilter)
+    getWorkouts(WORKOUTS_PER_PAGE, lastDoc, nameFilter)
       .then(res => {
         if (res?.data) {
           const updatedWorkoutList = newQuery
@@ -185,7 +191,14 @@ const WorkoutList = ({
             : [...workoutList, ...res.data]
           setWorkoutList(updatedWorkoutList)
           setLastDoc(res.lastDoc)
-          setIsMoreData(res.totalResults > updatedWorkoutList.length)
+          setIsMoreData(
+            hasMoreResults(
+              res.totalResults,
+              updatedWorkoutList.length,
+              res.data,
+              WORKOUTS_PER_PAGE
+            )
+          )
         }
       })
       .catch((error: unknown) => {
@@ -301,7 +314,11 @@ const WorkoutList = ({
           const date = workout.date
 
           const handleDeleteWorkout = () => {
-            const deletePromise = deleteWorkout(workout.id)
+            if (deletingIds.current.has(workout.id)) return
+            deletingIds.current.add(workout.id)
+            const deletePromise = deleteWorkout(workout.id).finally(() => {
+              deletingIds.current.delete(workout.id)
+            })
             // toast.promise shows the failure.
             deletePromise.then(
               () => {

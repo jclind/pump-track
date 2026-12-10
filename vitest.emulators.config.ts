@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config'
 
-// Runs the app's own sign-up code against the Auth and Firestore emulators.
+// Runs the app's own sign-up and workout code against the Auth and Firestore emulators.
 // `npm run test:client` starts them. The config is pinned here so this suite
 // can never reach a real project.
 export default defineConfig({

@@ -142,6 +142,34 @@ describe('WorkoutList delete', () => {
   })
 })
 
+describe('WorkoutList delete guard', () => {
+  const confirmDelete = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }))
+    fireEvent.click(screen.getByText('Delete'))
+    fireEvent.click(screen.getByText('Confirm'))
+  }
+
+  it('ignores a second delete while the first is in flight', async () => {
+    let finish: (() => void) | undefined
+    mocks.deleteWorkout.mockImplementation(
+      () => new Promise<void>((_, reject) => (finish = () => reject(new Error('x'))))
+    )
+    render(<Harness />)
+    await screen.findByText('Past Workouts')
+
+    confirmDelete()
+    confirmDelete()
+    expect(mocks.deleteWorkout).toHaveBeenCalledTimes(1)
+
+    // Once the first settles, a retry goes through.
+    finish!()
+    await waitFor(() => expect(field('bench 135 5')).toBeTruthy())
+    await Promise.resolve()
+    confirmDelete()
+    expect(mocks.deleteWorkout).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('WorkoutList paging', () => {
   it('works out Load More for a new filter from the filtered results only', async () => {
     mocks.getWorkouts
