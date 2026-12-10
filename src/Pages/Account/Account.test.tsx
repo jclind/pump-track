@@ -3,8 +3,8 @@ import { describe, it, expect, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import Account from './Account'
-import { getUserData } from '../../services/auth'
-import { FriendsStatusType } from '../../types'
+import { getUserData, watchOwnProfile } from '../../services/auth'
+import { FriendsStatusType, UserProfileDataType } from '../../types'
 import toast from 'react-hot-toast'
 
 // A status the test can change under a mounted page, like the listener does.
@@ -27,6 +27,7 @@ vi.mock('../../services/firestore', () => ({
 vi.mock('../../services/auth', () => ({
   getUserData: vi.fn(async () => null),
   getUsername: vi.fn(async () => 'sam'),
+  watchOwnProfile: vi.fn(() => () => {}),
 }))
 vi.mock('../../services/friends', async () => {
   const { useSyncExternalStore } = await import('react')
@@ -45,6 +46,13 @@ vi.mock('../../services/friends', async () => {
     },
   }
 })
+// Only your own page shows these two, and they fetch data of their own.
+vi.mock('../../Components/LastWorkout/LastWorkout', () => ({
+  default: () => null,
+}))
+vi.mock('../../Components/FriendsList/FriendsList', () => ({
+  default: () => null,
+}))
 vi.mock('../../Components/NoDataAnimation/NoDataAnimation', () => ({
   default: () => null,
 }))
@@ -121,6 +129,61 @@ describe('Account', () => {
 
     window.dispatchEvent(new Event('online'))
     expect(await screen.findByText('Kim')).toBeTruthy()
+  })
+
+  it('your own workout count updates while the page is open', async () => {
+    const sam = {
+      username: 'sam',
+      displayName: 'Sam',
+      photoUrl: '',
+      createdAt: 0,
+      totalWorkouts: 41,
+      totalExercises: 0,
+    }
+    let send: (profile: UserProfileDataType) => void = () => {}
+    const stop = vi.fn()
+    vi.mocked(getUserData).mockReset()
+    vi.mocked(getUserData).mockResolvedValueOnce(sam)
+    vi.mocked(watchOwnProfile).mockImplementationOnce(onProfile => {
+      send = onProfile
+      return stop
+    })
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/user/sam']}>
+        <Routes>
+          <Route path='/user/:username' element={<Account />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    expect(await screen.findByText('41')).toBeTruthy()
+
+    act(() => send({ ...sam, totalWorkouts: 42 }))
+    expect(screen.getByText('42')).toBeTruthy()
+    expect(screen.queryByText('41')).toBeNull()
+
+    unmount()
+    expect(stop).toHaveBeenCalledTimes(1)
+  })
+
+  it("doesn't watch someone else's profile", async () => {
+    vi.mocked(watchOwnProfile).mockClear()
+    vi.mocked(getUserData).mockResolvedValueOnce({
+      username: 'kim',
+      displayName: 'Kim',
+      photoUrl: '',
+      createdAt: 0,
+      totalWorkouts: 0,
+      totalExercises: 0,
+    })
+    render(
+      <MemoryRouter initialEntries={['/user/kim']}>
+        <Routes>
+          <Route path='/user/:username' element={<Account />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    await screen.findByText('Kim')
+    expect(watchOwnProfile).not.toHaveBeenCalled()
   })
 
   it("never shows one person's profile at another's address", async () => {

@@ -12,6 +12,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   query,
   serverTimestamp,
   updateDoc,
@@ -180,6 +181,24 @@ export const getUserData = async (
   } catch (error) {
     reportError(error)
   }
+}
+
+// Calls back with the signed-in user's profile now and on every change. The
+// triggers update its counts a few seconds after a save. Returns a function
+// that stops it.
+export const watchOwnProfile = (
+  onProfile: (profile: UserProfileDataType) => void
+): (() => void) => {
+  const uid = auth?.currentUser?.uid
+  if (!uid) return () => {}
+  return onSnapshot(
+    doc(db, 'userProfileData', uid),
+    snap => {
+      if (snap.exists()) onProfile(snap.data() as UserProfileDataType)
+    },
+    // The page still has the profile it read when it opened.
+    error => console.log(error)
+  )
 }
 
 // Usernames end up in URLs (/user/:username) and Firestore doc ids, so keep
