@@ -163,6 +163,10 @@ test('owner may change displayName, photoUrl, lastActiveAt', () =>
   assertSucceeds(updateDoc(doc(db(A), 'userProfileData', A), {
     displayName: 'New', photoUrl: 'https://lh3.googleusercontent.com/a/p.png', lastActiveAt: serverTimestamp(),
   })))
+// A profile from before lastActiveAt existed gets the field on its first stamp
+// (the client's hourly activity write, backend overhaul plan PR 6).
+test('activity stamp alone on a profile with no lastActiveAt', () =>
+  assertSucceeds(updateDoc(doc(db(A), 'userProfileData', A), { lastActiveAt: serverTimestamp() })))
 test('owner may clear photoUrl', () => assertSucceeds(updateDoc(doc(db(A), 'userProfileData', A), { photoUrl: '' })))
 for (const [k, v] of [['totalWorkouts', 5], ['totalExercises', 5], ['numFriends', 3], ['username', 'x'], ['lastActive', 1], ['createdAt', 1]]) {
   test(`owner may not change ${k}`, () => assertFails(updateDoc(doc(db(A), 'userProfileData', A), { [k]: v })))

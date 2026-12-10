@@ -1,66 +1,28 @@
-import React, { useEffect, useState } from 'react'
+import React from 'react'
 import './FriendsList.scss'
-import { getFriends } from '../../../services/friends'
-import { DocumentData, QueryDocumentSnapshot } from 'firebase/firestore'
+import { useFriendList } from '../../../services/friends'
 import UserCard from '../UserCard/UserCard'
-import { CombinedFriendsData } from '../../../types'
 import NoDataAnimation from '../../NoDataAnimation/NoDataAnimation'
-import { TailSpin } from 'react-loader-spinner'
 
 type FriendsListProps = {
   setNumFriends: React.Dispatch<React.SetStateAction<number | null>>
 }
 
+// The list comes live from the friendships listener, so a removed friend
+// leaves it on its own and there is no page to load more of.
 const FriendsList = ({ setNumFriends }: FriendsListProps) => {
-  const [friends, setFriends] = useState<CombinedFriendsData[]>([])
-  const [lastDoc, setLastDoc] = useState<QueryDocumentSnapshot<
-    DocumentData,
-    DocumentData
-  > | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [isMoreData, setIsMoreData] = useState(true)
-  const [isMoreLoading, setIsMoreLoading] = useState(false)
-
-  const handleGetFriends = async (
-    currLastDoc: QueryDocumentSnapshot<DocumentData, DocumentData> | null
-  ) => {
-    const res = await getFriends(currLastDoc, { returnUserData: true })
-    const updatedFriends = [...friends, ...res.friendsData]
-    setLastDoc(res.lastDoc)
-    setFriends(updatedFriends)
-    // An empty page also ends the list, so a failed load can't loop. A null
-    // count means the total is unknown, so only an empty page ends the list.
-    if (
-      (res.numFriends !== null && res.numFriends <= updatedFriends.length) ||
-      res.friendsData.length === 0
-    ) {
-      setIsMoreData(false)
-    }
-    setLoading(false)
-  }
-
-  const handlePaginateFriends = async () => {
-    setIsMoreLoading(true)
-    await handleGetFriends(lastDoc)
-    setIsMoreLoading(false)
-  }
-  useEffect(() => {
-    handleGetFriends(lastDoc)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  const removeFriendFromList = (uid: string) => {
-    if (friends) {
-      const newFriends = friends?.filter(friend => friend.friendUID !== uid)
-      setFriends(newFriends)
-      setNumFriends(prev => (prev ? prev - 1 : 0))
-    }
-  }
+  const { list: friends, loading, error } = useFriendList('friends')
+  const noop = () => {}
 
   return (
     <div className='friends-list-page'>
       <div className='friends-list'>
-        {!isMoreData && friends.length <= 0 ? (
+        {error && !friends ? (
+          <div className='friends-no-data'>
+            <div className='no-data-title'>Couldn't load friends</div>
+            <p>{error}</p>
+          </div>
+        ) : !loading && friends && friends.length <= 0 ? (
           <div className='friends-no-data'>
             <NoDataAnimation />
 
@@ -77,7 +39,7 @@ const FriendsList = ({ setNumFriends }: FriendsListProps) => {
                 key={user.friendUID}
                 user={user}
                 type='friend'
-                removeFromList={removeFriendFromList}
+                removeFromList={noop}
                 setNumFriends={setNumFriends}
               />
             )
@@ -89,26 +51,6 @@ const FriendsList = ({ setNumFriends }: FriendsListProps) => {
             <UserCard user={null} type='friend' loading={true} />
           </>
         )}
-        {isMoreData && !loading ? (
-          <div className='load-more-btn-container'>
-            <button
-              className='btn-no-styles load-more'
-              onClick={handlePaginateFriends}
-              disabled={isMoreLoading}
-            >
-              {isMoreLoading ? (
-                <TailSpin
-                  height='25'
-                  width='25'
-                  color='#303841'
-                  ariaLabel='loading'
-                />
-              ) : (
-                'Load More'
-              )}
-            </button>
-          </div>
-        ) : null}
       </div>
     </div>
   )

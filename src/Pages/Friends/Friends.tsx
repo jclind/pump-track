@@ -8,8 +8,12 @@ import {
   useOutletContext,
 } from 'react-router-dom'
 import FriendsList from '../../Components/FriendsPage/FriendsList/FriendsList'
-import { getNumIncoming, getNumberOfFriends } from '../../services/friends'
+import { useFriendships } from '../../services/friends'
 import { getUsername } from '../../services/auth'
+
+const keepCount = () => {}
+const setNumIncoming: ContextType['setNumIncoming'] = keepCount
+const setNumFriends: ContextType['setNumFriends'] = keepCount
 
 type ContextType = {
   setNumIncoming: React.Dispatch<React.SetStateAction<number | null>>
@@ -26,10 +30,14 @@ const Friends = () => {
   const pathParts = location.pathname.split('/')
   const endPath = pathParts[pathParts.length - 1]
 
-  const [numIncoming, setNumIncoming] = useState<number | null>(null)
-  const [numFriends, setNumFriends] = useState<number | null>(null)
 
   const [currUsername, setCurrUsername] = useState<string | null>(null)
+
+  // The counts come from the friendships listener, which shows a write the
+  // moment it's made, so the cards' own count updates aren't needed.
+  const friendships = useFriendships()
+  const numIncoming = friendships.ready ? friendships.incoming.length : null
+  const numFriends = friendships.ready ? friendships.friends.length : null
 
   useEffect(() => {
     getUsername().then(res => setCurrUsername(res || null))
@@ -38,13 +46,6 @@ const Friends = () => {
     if (currUsername) {
       if (!location.pathname.includes(`/user/${currUsername}/friends`)) {
         navigate('/')
-      } else {
-        getNumIncoming().then(res => {
-          setNumIncoming(res ?? null)
-        })
-        getNumberOfFriends().then(res => {
-          setNumFriends(res ?? null)
-        })
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

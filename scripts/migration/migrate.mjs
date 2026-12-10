@@ -341,7 +341,9 @@ if (mode === '--verify') {
   const accepted = acceptedCounts(state.pairs)
   for (const [uid, p] of state.profiles) {
     const h = hash(uid)
-    if (p.numFriends !== (accepted.get(uid) || 0)) fail.push(`numFriends ${h}: ${p.numFriends} vs ${accepted.get(uid) || 0}`)
+    // A profile made by a sign-up has no numFriends until its first friend,
+    // and the client reads that as 0.
+    if ((p.numFriends ?? 0) !== (accepted.get(uid) || 0)) fail.push(`numFriends ${h}: ${p.numFriends} vs ${accepted.get(uid) || 0}`)
     const tw = await countOf(db.collection(`usersData/${uid}/workouts`))
     const te = await countOf(db.collection(`usersData/${uid}/exercises`))
     if (p.totalWorkouts !== tw || p.totalExercises !== te) fail.push(`totals ${h}`)

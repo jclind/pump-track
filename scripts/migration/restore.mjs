@@ -17,8 +17,10 @@ if (isProd && option('--backup') && resolve(option('--backup')) === resolve(dir)
   die('--backup must be a fresh backup of the current state, not the folder being restored')
 }
 const dry = flag('--dry-run')
-const { db } = init({ writes: !dry })
+const { db, projectId } = init({ writes: !dry })
 const { manifest, docs } = readBackup(dir)
+// A rehearsal backup must never land in the real project.
+if (isProd && manifest.projectId !== projectId) die(`${dir} is a backup of ${manifest.projectId}, not ${projectId}`)
 const only = option('--only')?.split(',') ?? manifest.collections
 for (const c of only) if (!manifest.collections.includes(c)) die(`${c} is not in the backup`)
 for (const c of only) {

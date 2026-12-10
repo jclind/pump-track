@@ -201,6 +201,18 @@ test('--verify passes after remove-then-request-again on a migrated pair', async
   ok(migrate('--verify'))
 })
 
+test('--verify passes after a sign-up, and still catches a friend with no count', async () => {
+  ok(migrate('--apply'))
+  const now = Timestamp.now()
+  await db.doc('usernames/newname').set({ uid: 'new' })
+  await db.doc('userProfileData/new').set({ createdAt: Date.now(), displayName: 'New', photoUrl: '', username: 'newname', totalWorkouts: 0, totalExercises: 0, lastActive: Date.now(), lastActiveAt: now })
+  ok(migrate('--verify'))
+  await db.doc('userProfileData/u01').update({ numFriends: FieldValue.delete() })
+  const r = migrate('--verify')
+  assert.equal(r.code, 1, r.out)
+  assert.match(r.out, /numFriends/)
+})
+
 test('--verify passes with a workout saved during the window', async () => {
   ok(migrate('--apply'))
   const dir = mkdtempSync(join(tmpdir(), 'pump-backup-'))
