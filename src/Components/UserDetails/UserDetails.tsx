@@ -12,6 +12,8 @@ import { useNavigate } from 'react-router-dom'
 type UserDetailsProps = {
   userData: UserProfileDataType | null
   numFriends: number | null
+  // Friend requests waiting on you. Only your own profile has any.
+  numIncoming?: number
   loading: boolean
   currUserIsAuthor: boolean | null
 }
@@ -19,6 +21,7 @@ type UserDetailsProps = {
 const UserDetails = ({
   userData,
   numFriends,
+  numIncoming = 0,
   loading,
   currUserIsAuthor,
 }: UserDetailsProps) => {
@@ -115,6 +118,13 @@ const UserDetails = ({
               />
             ) : (
               numFriends
+            )}
+            {numIncoming > 0 && (
+              <span
+                className='request-dot'
+                role='img'
+                aria-label='Friend request waiting'
+              />
             )}
           </div>
           <div className='label'>Friends</div>

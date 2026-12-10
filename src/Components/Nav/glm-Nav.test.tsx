@@ -10,6 +10,11 @@ vi.mock('../../services/auth', () => ({
   logout: vi.fn(async () => {}),
 }))
 
+const h = vi.hoisted(() => ({ incoming: [] as unknown[] }))
+vi.mock('../../services/friends', () => ({
+  useFriendships: () => ({ incoming: h.incoming }),
+}))
+
 const LocationProbe = () => {
   const location = useLocation()
   return <div data-testid='location'>at:{location.pathname}</div>
@@ -85,6 +90,20 @@ describe('Nav', () => {
     expect(screen.getByRole('button', { name: 'Home' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Your profile' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Charts' })).toBeTruthy()
+  })
+
+  it('marks the profile button while a friend request waits', async () => {
+    const { container, unmount } = await renderNav()
+    expect(container.querySelector('.request-dot')).toBeNull()
+    unmount()
+
+    h.incoming = [{}]
+    const waiting = await renderNav()
+    expect(waiting.container.querySelector('.request-dot')).toBeTruthy()
+    expect(
+      screen.getByRole('button', { name: /friend request waiting/ })
+    ).toBeTruthy()
+    h.incoming = []
   })
 
   it('logs out back to the home page', async () => {

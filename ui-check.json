@@ -1,0 +1,104 @@
+{
+  "widths": [
+    1440,
+    390
+  ],
+  "scheme": "dark",
+  "screens": [
+    {
+      "name": "friends",
+      "url": "http://127.0.0.1:3000/user/alextester0000001/friends",
+      "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.person-row .dots');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()",
+      "states": [
+        {
+          "name": "menu",
+          "steps": [
+            {
+              "click": ".person-row .dots"
+            }
+          ]
+        },
+        {
+          "name": "confirm",
+          "steps": [
+            {
+              "click": ".person-row .dots"
+            },
+            {
+              "click": ".friend-menu-items button"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "requests",
+      "url": "http://127.0.0.1:3000/user/alextester0000001/friends/requests",
+      "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.request');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()"
+    },
+    {
+      "name": "find",
+      "url": "http://127.0.0.1:3000/user/alextester0000001/friends/find",
+      "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.find-tab .friend-btn');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()",
+      "states": [
+        {
+          "name": "search",
+          "steps": [
+            {
+              "eval": "(()=>{const i=document.querySelector('.friends-search input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'e');i.dispatchEvent(new Event('input',{bubbles:true}))})()"
+            },
+            {
+              "wait": 900
+            }
+          ]
+        },
+        {
+          "name": "no-match",
+          "steps": [
+            {
+              "eval": "(()=>{const i=document.querySelector('.friends-search input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'zzz');i.dispatchEvent(new Event('input',{bubbles:true}))})()"
+            },
+            {
+              "wait": "!!document.querySelector('.people-message')"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "own-profile",
+      "url": "http://127.0.0.1:3000/user/alextester0000001",
+      "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.user-details .request-dot');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()"
+    },
+    {
+      "name": "friend-profile",
+      "url": "http://127.0.0.1:3000/user/caseymoreno0000003",
+      "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.friend-btn');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()",
+      "states": [
+        {
+          "name": "menu",
+          "steps": [
+            {
+              "click": ".friend-btn"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "asking-profile",
+      "url": "http://127.0.0.1:3000/user/emerycole0000006",
+      "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.friend-btn-pair');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()"
+    }
+  ],
+  "ignore": [
+    {
+      "check": "contrast",
+      "selector": "logout-btn"
+    },
+    {
+      "check": "edge",
+      "selector": "avatar-initials"
+    }
+  ]
+}

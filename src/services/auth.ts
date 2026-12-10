@@ -204,14 +204,14 @@ export const watchOwnProfile = (
 // Usernames end up in URLs (/user/:username) and Firestore doc ids, so keep
 // only lowercase letters, digits and underscores. The rules refuse names over
 // 100 characters, so cap the name part.
-export const generateUsername = (name: string, suffix: string) => {
-  const base = name
+export const usernameBase = (name: string) =>
+  name
     .normalize('NFD')
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, '')
     .slice(0, 50)
-  return (base || 'user') + suffix.replace(/[^a-z0-9_]/g, '')
-}
+export const generateUsername = (name: string, suffix: string) =>
+  (usernameBase(name) || 'user') + suffix.replace(/[^a-z0-9_]/g, '')
 
 const findUsernameForUid = async (uid: string) => {
   const q = query(collection(db, 'usernames'), where('uid', '==', uid))

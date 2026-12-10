@@ -1,0 +1,70 @@
+@import '../../../helpers.scss';
+
+.friend-menu {
+  position: relative;
+  flex-shrink: 0;
+
+  .dots {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 44px;
+    width: 44px;
+    padding: 0;
+    background: none;
+    color: $placeholder-color;
+    .icon {
+      height: 22px;
+      width: 22px;
+    }
+    &:hover {
+      color: $primary;
+    }
+  }
+  .dots:focus-visible,
+  .friend-menu-items button:focus-visible {
+    outline: 2px solid $secondary;
+    outline-offset: -2px;
+  }
+
+  .friend-menu-items {
+    position: absolute;
+    z-index: 5;
+    right: 0;
+    top: calc(100% + 4px);
+    display: flex;
+    flex-direction: column;
+    min-width: 168px;
+    max-width: 240px;
+    padding: 4px;
+    box-sizing: border-box;
+    background: $secondary-background;
+    border: 1px solid $tertiary-background;
+    border-radius: $border-radius;
+    box-shadow: rgba(0, 0, 0, 0.6) 0px 10px 36px;
+    button {
+      height: 44px;
+      padding: 0 12px;
+      overflow: hidden;
+      text-align: left;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      background: none;
+      color: $primary;
+      font-size: 15px;
+      font-weight: 700;
+      &:hover {
+        background: $tertiary-background;
+      }
+    }
+    .danger {
+      color: #ff6b78;
+    }
+  }
+  // The first item stays next to the button.
+  .friend-menu-items.up {
+    top: auto;
+    bottom: calc(100% + 4px);
+    flex-direction: column-reverse;
+  }
+}

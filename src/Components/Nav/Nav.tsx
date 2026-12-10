@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import './Nav.scss'
 import { getUsername, logout } from '../../services/auth'
+import { useFriendships } from '../../services/friends'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { toast } from 'react-hot-toast'
 import {
@@ -14,6 +15,7 @@ const Nav = () => {
   const location = useLocation()
   const currPage = location.pathname.split('/').pop()
   const [username, setUsername] = useState('')
+  const requestWaiting = useFriendships().incoming.length > 0
   // The signed-in user's own profile and friends pages count as the account
   // tab. Other people's profiles don't.
   const onOwnProfile =
@@ -60,10 +62,15 @@ const Nav = () => {
           // matches, and a refresh there stays blank.
           disabled={!username}
           onClick={() => navigate(`/user/${username}`)}
-          aria-label='Your profile'
+          aria-label={
+            requestWaiting
+              ? 'Your profile, friend request waiting'
+              : 'Your profile'
+          }
           aria-current={onOwnProfile ? 'page' : undefined}
         >
           <AiOutlineUser className='icon' />
+          {requestWaiting && <span className='request-dot' />}
         </button>
         <button
           className={`btn-no-styles exercise-charts-btn ${

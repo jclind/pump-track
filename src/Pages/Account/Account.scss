@@ -6,17 +6,16 @@
   justify-content: center;
   gap: 2rem;
   width: 100%;
-  button.add-friend-btn {
-    width: fit-content;
-    text-transform: capitalize;
-    margin: 0 auto;
-  }
-  button.add-friend-btn.pending {
-    outline: 1px solid $border-color;
-    color: $border-color;
-    background: none;
-
-    // filter: brightness(50%);
+  .friend-action {
+    display: flex;
+    justify-content: center;
+    // Room for the button's menu, since .App hides what runs past its end.
+    padding-bottom: 72px;
+    // Centered under the button, so a long name fits a narrow screen.
+    .friend-menu-items {
+      right: 50%;
+      transform: translateX(50%);
+    }
   }
   .account-header {
     font-size: 1rem;
