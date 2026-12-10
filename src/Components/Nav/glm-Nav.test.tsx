@@ -3,14 +3,16 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom'
 import Nav from './Nav'
-import { getUsername, logout } from '../../services/auth'
+import { logout } from '../../services/auth'
 
 vi.mock('../../services/auth', () => ({
-  getUsername: vi.fn(async () => 'sam'),
   logout: vi.fn(async () => {}),
 }))
 
-const h = vi.hoisted(() => ({ incoming: [] as unknown[] }))
+const h = vi.hoisted(() => ({ incoming: [] as unknown[], username: 'sam' }))
+vi.mock('../../services/username', () => ({
+  useOwnUsername: () => h.username,
+}))
 vi.mock('../../services/friends', () => ({
   useFriendships: () => ({ incoming: h.incoming }),
 }))
@@ -65,8 +67,9 @@ describe('Nav', () => {
   })
 
   it("doesn't go to /user/ before the username loads", async () => {
-    vi.mocked(getUsername).mockReturnValueOnce(new Promise(() => {}))
+    h.username = ''
     const { container } = await renderNav()
+    h.username = 'sam'
     click(container.querySelector('.account-btn'))
 
     expect(screen.getByTestId('location')).toHaveTextContent(/^at:\/$/)
@@ -83,6 +86,12 @@ describe('Nav', () => {
     const { container } = await renderNav(path)
     const btn = container.querySelector('.account-btn')
     expect(btn?.classList.contains('active')).toBe(active)
+  })
+
+  it("someone called charts doesn't light up the charts tab", async () => {
+    const { container } = await renderNav('/user/charts')
+    const charts = container.querySelector('.exercise-charts-btn')
+    expect(charts?.classList.contains('active')).toBe(false)
   })
 
   it('names the icon-only buttons for screen readers', async () => {

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import './Account.scss'
 import UserDetails from '../../Components/UserDetails/UserDetails'
 import { useParams } from 'react-router-dom'
-import { getUserData, getUsername, watchOwnProfile } from '../../services/auth'
+import { getUserData, isOwnUsername, watchOwnProfile } from '../../services/auth'
 import { UserProfileDataType } from '../../types'
 import {
   getNumberOfFriends,
@@ -24,8 +24,7 @@ const AccountPage = () => {
   const { username } = useParams()
 
   const checkCurrUserIsAuthor = async (username: string) => {
-    const currUsername = await getUsername()
-    setCurrUserIsAuthor(currUsername === username)
+    setCurrUserIsAuthor((await isOwnUsername(username)) ?? false)
   }
 
   const getUserDetails = async (username: string) => {

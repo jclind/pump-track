@@ -57,6 +57,30 @@
     margin-top: 0.25rem;
     height: 15px;
   }
+  .edit-username {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: inherit;
+    line-height: 15px;
+    font-weight: inherit;
+    .icon {
+      height: 15px;
+      width: 15px;
+      color: $primary;
+    }
+    // A bigger place to tap than the line of text.
+    &::after {
+      position: absolute;
+      inset: -12px -14px;
+      content: '';
+    }
+    &:focus-visible {
+      outline: 2px solid $secondary;
+      outline-offset: 6px;
+    }
+  }
   .date-joined {
     font-size: 0.8rem;
     font-weight: 700;

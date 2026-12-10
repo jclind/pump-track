@@ -14,6 +14,7 @@ import {
   useFriendships,
 } from '../../../services/friends'
 import { Person, personName, toPerson } from '../../../util/person'
+import { cleanUsername } from '../../../util/username'
 import { UserProfileDataType } from '../../../types'
 
 const SEARCH_WAIT_MS = 250
@@ -79,8 +80,8 @@ const FindTab = () => {
     }
   }, [typed])
 
-  const row = (person: Person) => (
-    <PersonRow key={person.uid} person={person}>
+  const row = (person: Person, detail?: string) => (
+    <PersonRow key={person.uid} person={person} detail={detail}>
       {friendships.loaded && (
         <FriendButton
           uid={person.uid}
@@ -91,22 +92,31 @@ const FindTab = () => {
     </PersonRow>
   )
 
-  // The search reads usernames, which start with the first name. People
-  // already on screen somewhere match on any part of their name, at once.
+  // The search finds names and usernames that start with the text. People
+  // already on screen somewhere match on any part of theirs, at once.
   const results = () => {
     const found = new Map<string, Person>()
     const known = [
       ...[friends, incoming, outgoing].flatMap(l => (l ?? []).map(toPerson)),
       ...(suggested ?? []),
     ]
+    const handle = cleanUsername(typed)
     known
-      .filter(p => personName(p).toLowerCase().includes(typed.toLowerCase()))
+      .filter(
+        p =>
+          personName(p).toLowerCase().includes(typed.toLowerCase()) ||
+          (handle && p.username.includes(handle))
+      )
       .forEach(p => found.set(p.uid, p))
     const answer = search?.text === typed ? search : null
     answer?.people.forEach(p => found.set(p.uid, p))
 
     if (found.size) {
-      return <div className='people'>{[...found.values()].map(row)}</div>
+      return (
+        <div className='people'>
+          {[...found.values()].map(p => row(p, `@${p.username}`))}
+        </div>
+      )
     }
     if (!answer) return <LoadingRows />
     return (
@@ -130,8 +140,8 @@ const FindTab = () => {
           <AiOutlineSearch className='icon' aria-hidden />
           <input
             type='search'
-            placeholder='Search by name'
-            aria-label='Search by name'
+            placeholder='Name or username'
+            aria-label='Name or username'
             autoComplete='off'
             autoCapitalize='none'
             spellCheck={false}
@@ -161,7 +171,7 @@ const FindTab = () => {
         <>
           <h2 className='people-label'>Suggested</h2>
           {suggested ? (
-            <div className='people'>{suggested.map(row)}</div>
+            <div className='people'>{suggested.map(p => row(p))}</div>
           ) : (
             <LoadingRows />
           )}

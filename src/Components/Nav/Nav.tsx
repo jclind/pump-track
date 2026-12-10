@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react'
+import React from 'react'
 import './Nav.scss'
-import { getUsername, logout } from '../../services/auth'
+import { logout } from '../../services/auth'
 import { useFriendships } from '../../services/friends'
+import { useOwnUsername } from '../../services/username'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { toast } from 'react-hot-toast'
 import {
   AiOutlineHome,
   AiOutlineLineChart,
@@ -13,8 +13,10 @@ import {
 const Nav = () => {
   const navigate = useNavigate()
   const location = useLocation()
-  const currPage = location.pathname.split('/').pop()
-  const [username, setUsername] = useState('')
+  const onHome = location.pathname === '/'
+  // Not the last part of the address, which can be someone's username.
+  const onCharts = location.pathname === '/charts'
+  const username = useOwnUsername()
   const requestWaiting = useFriendships().incoming.length > 0
   // The signed-in user's own profile and friends pages count as the account
   // tab. Other people's profiles don't.
@@ -22,18 +24,6 @@ const Nav = () => {
     !!username &&
     (location.pathname === `/user/${username}` ||
       location.pathname.startsWith(`/user/${username}/`))
-
-  useEffect(() => {
-    getUsername()
-      .then(res => {
-        setUsername(res || '')
-      })
-      .catch((error: any) => {
-        toast.error(error?.message || String(error), {
-          position: 'bottom-center',
-        })
-      })
-  }, [])
 
   const handleLogout = () => {
     logout().then(() => {
@@ -46,11 +36,11 @@ const Nav = () => {
       <div className='links'>
         <button
           className={`btn-no-styles home-btn ${
-            currPage === '' ? 'active' : ''
+            onHome ? 'active' : ''
           }`}
           onClick={() => navigate('/')}
           aria-label='Home'
-          aria-current={currPage === '' ? 'page' : undefined}
+          aria-current={onHome ? 'page' : undefined}
         >
           <AiOutlineHome className='icon' />
         </button>
@@ -74,11 +64,11 @@ const Nav = () => {
         </button>
         <button
           className={`btn-no-styles exercise-charts-btn ${
-            currPage === 'charts' ? 'active' : ''
+            onCharts ? 'active' : ''
           }`}
           onClick={() => navigate('/charts')}
           aria-label='Charts'
-          aria-current={currPage === 'charts' ? 'page' : undefined}
+          aria-current={onCharts ? 'page' : undefined}
         >
           <AiOutlineLineChart className='icon' />
         </button>

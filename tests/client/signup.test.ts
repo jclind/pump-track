@@ -57,7 +57,8 @@ describe('sign-up against the emulators', () => {
 
     const profile = await readDoc(`userProfileData/${uid}`)
     const username = profile?.username?.stringValue ?? ''
-    expect(username).toMatch(/^newtester\d+$/)
+    // The test account's name already ends in six digits.
+    expect(username).toMatch(/^newtester\d{6}$/)
     const owner = await readDoc(`usernames/${username}`)
     expect(owner?.uid?.stringValue).toBe(uid)
   })

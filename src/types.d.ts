@@ -50,6 +50,8 @@ export type UserProfileDataType = {
   totalWorkouts: number
   totalExercises: number
   lastActive?: number
+  // How many times they've changed their username.
+  usernameChanges?: number
 }
 
 export type ExerciseSelectType = { label: string; value: string }

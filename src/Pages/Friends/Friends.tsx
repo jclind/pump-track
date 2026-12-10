@@ -2,22 +2,29 @@ import React, { useEffect, useState } from 'react'
 import './Friends.scss'
 import { NavLink, Outlet, useNavigate, useParams } from 'react-router-dom'
 import { useFriendships } from '../../services/friends'
-import { getUsername } from '../../services/auth'
+import { isOwnUsername } from '../../services/auth'
 
 const Friends = () => {
   const { username } = useParams()
   const navigate = useNavigate()
-  const [ownUsername, setOwnUsername] = useState<string | null>(null)
+  const [notYours, setNotYours] = useState(false)
 
   // Live, so the counts change the moment a request is answered.
   const { ready, friends, incoming } = useFriendships()
 
-  useEffect(() => {
-    getUsername().then(res => setOwnUsername(res || null))
-  }, [])
-
   // The lists are always your own, so anyone else's address sends you home.
-  const notYours = ownUsername !== null && ownUsername !== username
+  // One with a username you used to have is still yours.
+  useEffect(() => {
+    if (!username) return
+    let live = true
+    isOwnUsername(username).then(own => {
+      if (live) setNotYours(own === false)
+    })
+    return () => {
+      live = false
+    }
+  }, [username])
+
   useEffect(() => {
     if (notYours) navigate('/', { replace: true })
   }, [notYours, navigate])
