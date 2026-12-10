@@ -30,6 +30,7 @@
     align-items: center;
     gap: 1rem;
     h5 {
+      flex-shrink: 0;
       width: fit-content;
       padding-top: 1rem;
     }
@@ -66,8 +67,15 @@
         display: flex;
         align-items: center;
         gap: 0.5rem;
+        // Room for the actions button, so a long title's date stops short of it.
+        padding-right: 2rem;
         color: $secondary-text;
+        .workout-title {
+          min-width: 0;
+          text-overflow: ellipsis;
+        }
         .date {
+          flex-shrink: 0;
           font-size: 0.8rem;
           font-weight: 700;
           color: $tertiary-text;
