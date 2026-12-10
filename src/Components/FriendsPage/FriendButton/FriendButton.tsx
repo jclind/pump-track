@@ -9,32 +9,36 @@ import {
 import { friendTap } from '../../../util/friendTap'
 import { FriendsStatusType } from '../../../types'
 
-type ButtonProps = { uid: string }
+// The name is for screen readers, so a list of these doesn't read alike.
+type ButtonProps = { uid: string; name: string }
 
-export const AcceptButton = ({ uid }: ButtonProps) => (
+export const AcceptButton = ({ uid, name }: ButtonProps) => (
   <button
     type='button'
     className='friend-btn primary'
+    aria-label={`Accept ${name}`}
     onClick={() => friendTap(() => acceptFriendRequestFrom(uid))}
   >
     Accept
   </button>
 )
 
-export const DeclineButton = ({ uid }: ButtonProps) => (
+export const DeclineButton = ({ uid, name }: ButtonProps) => (
   <button
     type='button'
     className='friend-btn quiet'
+    aria-label={`Decline ${name}`}
     onClick={() => friendTap(() => deleteFriendship(uid))}
   >
     Decline
   </button>
 )
 
-export const CancelButton = ({ uid }: ButtonProps) => (
+export const CancelButton = ({ uid, name }: ButtonProps) => (
   <button
     type='button'
     className='friend-btn quiet'
+    aria-label={`Cancel request to ${name}`}
     onClick={() => friendTap(() => deleteFriendship(uid))}
   >
     Cancel
@@ -55,11 +59,11 @@ const FriendButton = ({ uid, name, status, onProfile }: FriendButtonProps) => {
   if (status === 'incoming') {
     return onProfile ? (
       <div className='friend-btn-pair'>
-        <AcceptButton uid={uid} />
-        <DeclineButton uid={uid} />
+        <AcceptButton uid={uid} name={name} />
+        <DeclineButton uid={uid} name={name} />
       </div>
     ) : (
-      <AcceptButton uid={uid} />
+      <AcceptButton uid={uid} name={name} />
     )
   }
   if (status === 'not_friends') {
@@ -67,6 +71,7 @@ const FriendButton = ({ uid, name, status, onProfile }: FriendButtonProps) => {
       <button
         type='button'
         className={`friend-btn ${onProfile ? 'primary' : 'soft'}`}
+        aria-label={onProfile ? undefined : `Add ${name}`}
         onClick={() => friendTap(() => sendFriendRequestTo(uid))}
       >
         {onProfile ? 'Add friend' : 'Add'}

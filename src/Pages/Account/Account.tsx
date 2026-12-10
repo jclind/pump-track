@@ -91,7 +91,7 @@ const AccountPage = () => {
         userData={ownProfile ?? userData}
         loading={userDetailsLoading}
         numFriends={
-          currUserIsAuthor && friendships.ready
+          currUserIsAuthor && friendships.loaded
             ? friendships.friends.length
             : numFriends
         }

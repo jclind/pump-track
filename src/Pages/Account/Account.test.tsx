@@ -37,7 +37,7 @@ vi.mock('../../services/friends', async () => {
     acceptFriendRequestFrom: vi.fn(),
     deleteFriendship: vi.fn(),
     sendFriendRequestTo: vi.fn(),
-    useFriendships: () => ({ ready: true, friends: [], incoming: h.incoming }),
+    useFriendships: () => ({ ready: true, loaded: true, friends: [], incoming: h.incoming }),
     useFriendship: (name: string | null) => {
       const status = useSyncExternalStore(
         fn => {
@@ -105,7 +105,7 @@ describe('Account', () => {
     expect(screen.getByText('Decline')).toBeTruthy()
     setStatus('friends')
     expect(screen.queryByText('Accept')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Friends' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Friends, / })).toBeTruthy()
   })
 
   it("a read that failed isn't shown as User not found, and retries", async () => {

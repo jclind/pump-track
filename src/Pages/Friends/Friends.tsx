@@ -19,7 +19,7 @@ const Friends = () => {
   // The lists are always your own, so anyone else's address sends you home.
   const notYours = ownUsername !== null && ownUsername !== username
   useEffect(() => {
-    if (notYours) navigate('/')
+    if (notYours) navigate('/', { replace: true })
   }, [notYours, navigate])
 
   return (

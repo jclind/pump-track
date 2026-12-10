@@ -54,6 +54,9 @@ export type Friendship = {
 type FriendshipsState = {
   uid: string | null
   ready: boolean
+  // A snapshot has come in. A first one that failed leaves this false, and an
+  // error after that keeps the lists already shown.
+  loaded: boolean
   error: string | null
   friends: Friendship[]
   incoming: Friendship[]
@@ -63,6 +66,7 @@ type FriendshipsState = {
 const emptyState = (uid: string | null): FriendshipsState => ({
   uid,
   ready: uid === null,
+  loaded: false,
   error: null,
   friends: [],
   incoming: [],
@@ -160,6 +164,7 @@ export const setFriendshipsUser = (uid: string | null) => {
       setState({
         uid,
         ready: true,
+        loaded: true,
         error: null,
         friends: pairs.filter(p => p.status === 'accepted').sort(byDateDesc),
         incoming: pairs
@@ -297,7 +302,8 @@ export const useFriendList = (kind: ListKind) => {
   const neverLoaded = store.error !== null && list === null
 
   useEffect(() => {
-    if (!store.ready || neverLoaded) return
+    // No uid yet means sign-in is still being read, not that you have nobody.
+    if (!store.ready || !store.uid || neverLoaded) return
     let live = true
     combineWithProfiles(pairs)
       .then(res => {
@@ -313,7 +319,7 @@ export const useFriendList = (kind: ListKind) => {
     return () => {
       live = false
     }
-  }, [pairs, store.ready, neverLoaded, tries])
+  }, [pairs, store.ready, store.uid, neverLoaded, tries])
 
   return {
     list,
@@ -469,7 +475,7 @@ export const useFriendship = (
   }, [username])
 
   if (!username || found?.username !== username) return null
-  if (!store.uid || !store.ready) return null
+  if (!store.loaded) return null
   return { uid: found.uid, status: statusWith(store, found.uid) }
 }
 
@@ -519,8 +525,6 @@ export const searchPeople = async (
       limit(SEARCH_LIMIT)
     )
   )
-  // With no signal the read answers from the cache, which may hold no names.
-  if (snap.metadata.fromCache && snap.empty) throw new Error(OFFLINE_READ)
   const uids = [...new Set(snap.docs.map(d => d.data().uid as string))]
   const found = await Promise.all(
     uids
@@ -530,7 +534,10 @@ export const searchPeople = async (
         return profile && { ...profile, uid }
       })
   )
-  return found.filter(person => person !== null)
+  const people = found.filter(person => person !== null)
+  // With no signal the read answers from the cache, which holds few names.
+  if (snap.metadata.fromCache && !people.length) throw new Error(OFFLINE_READ)
+  return people
 }
 
 const SUGGESTION_PAGE = 20
@@ -562,6 +569,8 @@ export const getSuggestedFriends = async (): Promise<
       )
       if (last) q = query(q, startAfter(last))
       const snap = await getDocs(q)
+      // No signal and nothing cached isn't the same as nobody to suggest.
+      if (snap.metadata.fromCache && snap.empty && !page) return undefined
       snap.docs.forEach(d => {
         if (!skip.has(d.id)) {
           found.push({ ...(d.data() as UserProfileDataType), uid: d.id })

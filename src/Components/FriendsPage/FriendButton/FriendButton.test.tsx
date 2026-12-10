@@ -26,8 +26,7 @@ const button = (status: FriendsStatusType, onProfile = false) => (
     onProfile={onProfile}
   />
 )
-const tap = (name: string) =>
-  fireEvent.click(screen.getByRole('button', { name }))
+const tap = (text: string) => fireEvent.click(screen.getByText(text))
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -88,9 +87,12 @@ describe('FriendButton', () => {
   it('keeps a friend on Keep', () => {
     render(button('friends'))
     tap('Friends')
+    screen.getByText('Remove friend').focus()
     tap('Remove friend')
+    expect(screen.getByText('Keep')).toHaveFocus()
     tap('Keep')
     expect(screen.queryByText('Keep')).toBeNull()
+    expect(screen.getByText('Friends')).toHaveFocus()
     expect(deleteFriendship).not.toHaveBeenCalled()
   })
 
@@ -131,11 +133,33 @@ describe('FriendButton', () => {
     tap('Friends')
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByText('Remove friend')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Friends' })).toHaveFocus()
+    expect(screen.getByText('Friends')).toHaveFocus()
 
     tap('Friends')
     fireEvent.pointerDown(document.body)
     expect(screen.queryByText('Remove friend')).toBeNull()
+  })
+
+  it('closes the menu when the focus moves on', () => {
+    render(button('friends'))
+    tap('Friends')
+    fireEvent.blur(screen.getByText('Remove friend'), {
+      relatedTarget: document.body,
+    })
+    expect(screen.queryByText('Remove friend')).toBeNull()
+  })
+
+  it('names the person for screen readers', () => {
+    const { rerender } = render(button('not_friends'))
+    expect(screen.getByRole('button', { name: 'Add Sam Smith' })).toBeTruthy()
+    rerender(button('incoming', true))
+    for (const name of ['Accept Sam Smith', 'Decline Sam Smith']) {
+      expect(screen.getByRole('button', { name })).toBeTruthy()
+    }
+    rerender(button('friends'))
+    expect(
+      screen.getByRole('button', { name: 'Friends, Sam Smith' })
+    ).toBeTruthy()
   })
 
   it('a menu left open closes when the status changes', () => {

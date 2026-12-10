@@ -41,6 +41,8 @@ const FriendMenu = ({ uid, name, status, trigger }: FriendMenuProps) => {
     }
   }, [open])
 
+  const label = status === 'friends' ? 'Friends' : 'Requested'
+
   const toggle = () => {
     if (justTapped()) return
     const button = buttonRef.current
@@ -52,6 +54,17 @@ const FriendMenu = ({ uid, name, status, trigger }: FriendMenuProps) => {
     }
     setConfirming(false)
     setOpen(!open)
+  }
+  // Back to the button, so a keyboard doesn't lose its place.
+  const close = () => {
+    setOpen(false)
+    buttonRef.current?.focus()
+  }
+  // Tabbing out closes it. Safari doesn't focus a clicked button, so a blur to
+  // nowhere isn't one.
+  const onBlur = (e: React.FocusEvent) => {
+    const next = e.relatedTarget
+    if (next && !wrapperRef.current?.contains(next)) setOpen(false)
   }
   const ask = () => {
     // So a double tap on Remove friend can't land on Remove.
@@ -65,7 +78,7 @@ const FriendMenu = ({ uid, name, status, trigger }: FriendMenuProps) => {
   }
 
   return (
-    <div className='friend-menu' ref={wrapperRef}>
+    <div className='friend-menu' ref={wrapperRef} onBlur={onBlur}>
       {trigger === 'dots' ? (
         <button
           type='button'
@@ -82,10 +95,11 @@ const FriendMenu = ({ uid, name, status, trigger }: FriendMenuProps) => {
           type='button'
           ref={buttonRef}
           className='friend-btn quiet'
+          aria-label={`${label}, ${name}`}
           aria-expanded={open}
           onClick={toggle}
         >
-          {status === 'friends' ? 'Friends' : 'Requested'}
+          {label}
           <svg className='caret' viewBox='0 0 10 6' aria-hidden='true'>
             <path d='M1 1l4 4 4-4' />
           </svg>
@@ -99,8 +113,8 @@ const FriendMenu = ({ uid, name, status, trigger }: FriendMenuProps) => {
             </button>
           ) : confirming ? (
             <>
-              {/* Keep sits where Remove friend was. */}
-              <button type='button' onClick={() => setOpen(false)}>
+              {/* Keep sits where Remove friend was, and keeps its focus. */}
+              <button type='button' onClick={close}>
                 Keep
               </button>
               <button type='button' className='danger' onClick={end}>

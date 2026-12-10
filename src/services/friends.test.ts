@@ -390,6 +390,20 @@ describe('listener store', () => {
     })
   })
 
+  it('useFriendList waits for sign-in rather than showing nobody', async () => {
+    const { result } = renderHook(() => useFriendList('incoming'))
+    await act(async () => {})
+    expect(result.current.list).toBeNull()
+  })
+
+  it('useFriendship is unknown when the first snapshot fails', async () => {
+    setFriendshipsUser('me')
+    const { result } = renderHook(() => useFriendship('sam'))
+    await act(async () => {})
+    act(() => h.listeners[0].error(coded('unavailable')))
+    expect(result.current).toBeNull()
+  })
+
   it('useFriendList keeps the shown list when a later error comes', async () => {
     h.profiles = { a: { username: 'alex' } }
     setFriendshipsUser('me')
@@ -527,6 +541,10 @@ describe('reads', () => {
 
   it("search says so when there's no signal", async () => {
     h.offline = true
+    await expect(searchPeople('alex')).rejects.toThrow(OFFLINE_READ)
+
+    // Your own name is in the cache, and it isn't an answer.
+    h.pages = [[{ id: 'alexme2', data: { uid: 'me' } }]]
     await expect(searchPeople('alex')).rejects.toThrow(OFFLINE_READ)
   })
 

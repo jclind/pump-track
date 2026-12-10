@@ -35,16 +35,23 @@ const FindTab = () => {
 
   useEffect(() => {
     let live = true
-    getSuggestedFriends().then(res => {
-      if (live) setSuggested(res)
-    })
-    getOwnProfile()
-      .then(res => {
-        if (live) setMe(res)
+    const load = () => {
+      // A list on screen stays put, so a row can't move under a finger.
+      getSuggestedFriends().then(res => {
+        if (live) setSuggested(shown => (shown?.length ? shown : res))
       })
-      .catch(error => console.log(error))
+      getOwnProfile()
+        .then(res => {
+          if (live) setMe(res)
+        })
+        .catch(error => console.log(error))
+    }
+    load()
+    // What didn't load offline loads once the signal is back.
+    window.addEventListener('online', load)
     return () => {
       live = false
+      window.removeEventListener('online', load)
     }
   }, [])
 
@@ -67,12 +74,14 @@ const FindTab = () => {
     return () => {
       live = false
       clearTimeout(timer)
+      // So the same text typed again doesn't show an old answer.
+      setSearch(null)
     }
   }, [typed])
 
   const row = (person: Person) => (
     <PersonRow key={person.uid} person={person}>
-      {friendships.ready && (
+      {friendships.loaded && (
         <FriendButton
           uid={person.uid}
           name={personName(person)}

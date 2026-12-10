@@ -36,6 +36,7 @@ const person = (name: string) => ({
 const h = vi.hoisted(() => ({
   lists: {} as Record<string, unknown>,
   errors: {} as Record<string, string>,
+  loaded: true,
 }))
 const setLists = (lists: Partial<Record<Kind, Friend[] | null>>) => {
   h.lists = { friends: [], incoming: [], outgoing: [], ...lists }
@@ -50,6 +51,7 @@ vi.mock('../../services/friends', () => ({
   }),
   useFriendships: () => ({
     ready: true,
+    loaded: h.loaded,
     friends: h.lists.friends ?? [],
     incoming: h.lists.incoming ?? [],
     outgoing: h.lists.outgoing ?? [],
@@ -76,6 +78,7 @@ beforeEach(() => {
   resetTaps()
   setLists({})
   h.errors = {}
+  h.loaded = true
   vi.mocked(getSuggestedFriends).mockResolvedValue([])
   vi.mocked(searchPeople).mockResolvedValue([])
 })
@@ -185,6 +188,13 @@ describe('Requests tab', () => {
     expect(deleteFriendship).toHaveBeenCalledWith('uid-sam')
   })
 
+  it('shows placeholders, not "No requests", while loading', async () => {
+    setLists({ incoming: null })
+    const { container } = await open(requests)
+    expect(container.querySelectorAll('.person-row')).toHaveLength(3)
+    expect(screen.queryByText('No requests')).toBeNull()
+  })
+
   it('has a message for no requests', async () => {
     await open(requests)
     expect(screen.getByText('No requests')).toBeTruthy()
@@ -234,13 +244,35 @@ describe('Find tab', () => {
   it('finds people you know by any part of their name, once each', async () => {
     const sam = { ...friend('Sam'), displayName: 'Sam Smith' }
     setLists({ friends: [sam] })
-    vi.mocked(searchPeople).mockResolvedValue([
-      { ...person('Sam'), displayName: 'Sam Smith' },
-    ])
     await open(find)
     await type('smith')
     expect(screen.getAllByText('Sam Smith')).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Friends' })).toBeTruthy()
+
+    vi.mocked(searchPeople).mockResolvedValue([
+      { ...person('Sam'), displayName: 'Sam Smith' },
+    ])
+    await type('sam')
+    expect(screen.getAllByText('Sam Smith')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: 'Friends, Sam Smith' })).toBeTruthy()
+  })
+
+  it("offers no button until it knows where you stand", async () => {
+    vi.mocked(getSuggestedFriends).mockResolvedValue([person('Sam')])
+    h.loaded = false
+    await open(find)
+    expect(screen.getByText('Sam')).toBeTruthy()
+    expect(screen.queryByText('Add')).toBeNull()
+  })
+
+  it("loads suggestions that failed once there's signal", async () => {
+    vi.mocked(getSuggestedFriends).mockResolvedValueOnce(undefined)
+    await open(find)
+    expect(screen.getByText("Couldn't load suggestions")).toBeTruthy()
+    vi.mocked(getSuggestedFriends).mockResolvedValueOnce([person('Sam')])
+    await act(async () => {
+      window.dispatchEvent(new Event('online'))
+    })
+    expect(screen.getByText('Sam')).toBeTruthy()
   })
 
   it('says when nobody matches, and when the search fails', async () => {

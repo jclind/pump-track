@@ -26,7 +26,14 @@ const RequestsTab = () => {
       </PeopleMessage>
     )
   }
-  if (!incoming.list || !outgoing.list) return <LoadingRows />
+  if (
+    incoming.loading ||
+    outgoing.loading ||
+    !incoming.list ||
+    !outgoing.list
+  ) {
+    return <LoadingRows />
+  }
   if (!incoming.list.length && !outgoing.list.length) {
     return <PeopleMessage>No requests</PeopleMessage>
   }
@@ -51,8 +58,8 @@ const RequestsTab = () => {
               {personName(user)}
             </Link>
             <div className='answers'>
-              <AcceptButton uid={user.friendUID} />
-              <DeclineButton uid={user.friendUID} />
+              <AcceptButton uid={user.friendUID} name={personName(user)} />
+              <DeclineButton uid={user.friendUID} name={personName(user)} />
             </div>
           </div>
         </div>
@@ -63,7 +70,7 @@ const RequestsTab = () => {
           <div className='people'>
             {outgoing.list.map(user => (
               <PersonRow key={user.friendUID} person={toPerson(user)}>
-                <CancelButton uid={user.friendUID} />
+                <CancelButton uid={user.friendUID} name={personName(user)} />
               </PersonRow>
             ))}
           </div>
