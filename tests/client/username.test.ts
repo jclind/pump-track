@@ -147,3 +147,17 @@ it('a person is found by real name, old username and new username', async () => 
     expect(found[0].username).toBe(next)
   }
 })
+
+it("a real name is found when none of the person's usernames start with it", async () => {
+  const uid = await signUp(`sam${tag()}`)
+  const id = tag()
+  await admin(`userProfileData/${uid}?updateMask.fieldPaths=displayName`, {
+    method: 'PATCH',
+    body: JSON.stringify({
+      fields: { displayName: { stringValue: `Zoë ${id[0].toUpperCase()}${id.slice(1)}` } },
+    }),
+  })
+  await signOut(auth)
+  await signUp(`kim${tag()}`)
+  expect((await searchPeople(`zoë ${id}`)).map(p => p.uid)).toEqual([uid])
+})

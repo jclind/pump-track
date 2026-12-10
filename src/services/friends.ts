@@ -565,6 +565,8 @@ export const searchPeople = async (
   uids.delete(me)
   const found = await Promise.all(
     [...uids].map(async uid => {
+      // Read again, since a username can change while the app is open.
+      forgetProfile(uid)
       const profile = await getProfile(uid)
       return profile && { ...profile, uid }
     })

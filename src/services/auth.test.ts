@@ -6,10 +6,11 @@ import {
   isOwnUsername,
   signupWithGoogle,
   updateUserActivity,
+  watchOwnProfile,
 } from './auth'
 import { auth } from './firestore'
 import { signInWithCredential, signInWithPopup, signOut } from 'firebase/auth'
-import { doc, getDoc, getDocs, updateDoc } from 'firebase/firestore'
+import { doc, getDoc, getDocs, onSnapshot, updateDoc } from 'firebase/firestore'
 import toast from 'react-hot-toast'
 import { PUMP_TRACK_LS_USERNAME } from './PUMP_TRACK_LS'
 
@@ -81,6 +82,7 @@ vi.mock('firebase/firestore', () => ({
     return { docs, forEach: (cb: (d: { id: string }) => void) => docs.forEach(cb) }
   }),
   documentId: vi.fn(),
+  onSnapshot: vi.fn(() => () => {}),
   query: vi.fn((_coll: unknown, filter: unknown) => filter),
   where: vi.fn((_field: unknown, op: string, value: unknown) => ({ op, value })),
   serverTimestamp: vi.fn(() => 'SERVER_TIME'),
@@ -387,6 +389,14 @@ describe('getUserData', () => {
     usernames.push({ id: 'sam', uid: 'u1' })
     profiles.add('u1')
     expect(await getUserData('sam')).toEqual({ username: 'sam' })
+  })
+})
+
+it('watchOwnProfile hears when the server confirms a local copy', () => {
+  ;(auth as { currentUser: unknown }).currentUser = { uid: 'u1' }
+  watchOwnProfile(() => {})
+  expect(vi.mocked(onSnapshot).mock.calls[0][1]).toEqual({
+    includeMetadataChanges: true,
   })
 })
 

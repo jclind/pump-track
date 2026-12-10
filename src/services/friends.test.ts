@@ -540,6 +540,15 @@ describe('reads', () => {
     expect(res.map(p => p.username).sort()).toEqual(['alexb', 'liftking', 'zed'])
   })
 
+  it('search shows the username someone changed to while the app was open', async () => {
+    h.profiles = { a: { username: 'sam', displayName: 'Sam' } }
+    h.pages = [[{ id: 'sam', data: { uid: 'a' } }]]
+    expect((await searchPeople('@sam'))[0].username).toBe('sam')
+    h.profiles = { a: { username: 'liftking', displayName: 'Sam' } }
+    h.pages = [[{ id: 'liftking', data: { uid: 'a' } }]]
+    expect((await searchPeople('@liftking'))[0].username).toBe('liftking')
+  })
+
   it('search capitalizes a name the way Google writes it', async () => {
     h.queried = []
     await searchPeople("sam o'brien-lee")

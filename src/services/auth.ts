@@ -207,6 +207,8 @@ export const watchOwnProfile = (
   if (!uid) return () => {}
   return onSnapshot(
     doc(db, 'userProfileData', uid),
+    // Without this, a local copy the server agrees with is never confirmed.
+    { includeMetadataChanges: true },
     snap => {
       if (snap.exists()) {
         onProfile(snap.data() as UserProfileDataType, snap.metadata.fromCache)

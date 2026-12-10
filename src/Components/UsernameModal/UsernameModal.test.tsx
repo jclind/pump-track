@@ -2,7 +2,7 @@ import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import Modal from 'react-modal'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import UsernameModal from './UsernameModal'
 import { changeUsername } from '../../services/username'
 
@@ -78,6 +78,33 @@ describe('UsernameModal', () => {
     type('kim2')
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
     expect(saveButton()).toBeEnabled()
+  })
+
+  it("doesn't pull you back if you leave while it saves", async () => {
+    let done = () => {}
+    vi.mocked(changeUsername).mockReturnValueOnce(
+      new Promise(resolve => (done = resolve))
+    )
+    const Profile = () => (
+      <>
+        <UsernameModal isOpen onClose={onClose} username='sam' />
+        <Link to='/'>leave</Link>
+      </>
+    )
+    render(
+      <MemoryRouter initialEntries={['/user/sam']}>
+        <Where />
+        <Routes>
+          <Route path='/user/:username' element={<Profile />} />
+          <Route path='/' element={null} />
+        </Routes>
+      </MemoryRouter>
+    )
+    type('liftking')
+    await submit()
+    fireEvent.click(screen.getByText('leave'))
+    await act(async () => done())
+    expect(screen.getByTestId('at')).toHaveTextContent(/^\/$/)
   })
 
   it("can't be sent twice or closed while saving", async () => {

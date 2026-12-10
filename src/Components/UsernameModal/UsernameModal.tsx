@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import Modal from 'react-modal'
 import { useNavigate } from 'react-router-dom'
 import styles from '../../_exports.module.scss'
@@ -46,6 +46,14 @@ const UsernameForm = ({
 }) => {
   const navigate = useNavigate()
   const input = useRef<HTMLInputElement>(null)
+  // False once you've left the page, which the Back button can do mid-save.
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+    }
+  }, [])
   const [text, setText] = useState(username)
   // What went wrong with the last save, until the name changes.
   const [error, setError] = useState<string | null>(null)
@@ -64,6 +72,7 @@ const UsernameForm = ({
     setSaving(true)
     try {
       await changeUsername(name)
+      if (!here.current) return
       onClose()
       navigate(`/user/${name}`, { replace: true })
     } catch (err) {

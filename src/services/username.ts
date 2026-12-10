@@ -61,19 +61,19 @@ export const changeUsername = async (name: string) => {
   } catch (error) {
     if (error instanceof UsernameError) throw error
     console.log(error)
-    if (errorCode(error) === 'unavailable') {
-      throw new Error(USERNAME_OFFLINE, { cause: error })
-    }
-    // The rules refuse a save that lost a race, to another person or to
-    // another tab of yours.
-    const now =
-      errorCode(error) === 'permission-denied'
-        ? await serverSays(uid, name).catch(() => 'free')
-        : 'free'
+    // The save may have gone through with its reply lost, or lost a race to
+    // another person or another tab of yours. Only the server knows.
+    const now = await serverSays(uid, name).catch(() => null)
     if (now !== 'yours') {
-      throw new Error(now === 'taken' ? USERNAME_TAKEN : USERNAME_FAILED, {
-        cause: error,
-      })
+      const offline = !now || errorCode(error) === 'unavailable'
+      throw new Error(
+        now === 'taken'
+          ? USERNAME_TAKEN
+          : offline
+            ? USERNAME_OFFLINE
+            : USERNAME_FAILED,
+        { cause: error }
+      )
     }
   }
   cacheUsername(uid, name)
