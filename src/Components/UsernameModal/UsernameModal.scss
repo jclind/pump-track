@@ -1,0 +1,84 @@
+@import '../../helpers.scss';
+
+.username-form {
+  display: flex;
+  flex-direction: column;
+  color: $primary;
+
+  label {
+    margin: 0 0 10px;
+    font-size: 16px;
+    font-weight: 800;
+  }
+  .field {
+    position: relative;
+    .at {
+      position: absolute;
+      top: 0;
+      left: 14px;
+      line-height: 44px;
+      color: $placeholder-color;
+      font-size: 16px;
+      font-weight: 600;
+      pointer-events: none;
+    }
+    input {
+      width: 100%;
+      height: 44px;
+      margin: 0;
+      padding: 0 14px 0 33px;
+      box-sizing: border-box;
+      appearance: none;
+      background: $secondary-background;
+      border: 1px solid $border-color;
+      border-radius: $border-radius;
+      color: $primary;
+      // At 16px, iPhone Safari doesn't zoom in on focus.
+      font-size: 16px !important;
+      font-weight: 600;
+      &:focus-visible {
+        outline: 2px solid $secondary;
+        outline-offset: 2px;
+      }
+    }
+  }
+  // Holds its line when empty, so the buttons stay put.
+  .message {
+    height: 18px;
+    margin: 8px 0 14px;
+    color: $secondary-text;
+    font-size: 13px;
+    line-height: 18px;
+    font-weight: 600;
+  }
+  .buttons {
+    display: flex;
+    gap: 8px;
+    button {
+      flex: 1;
+      height: 44px;
+      padding: 0;
+      font-size: 15px;
+      font-weight: 700;
+      &:focus-visible {
+        outline: 2px solid $secondary;
+        outline-offset: 2px;
+      }
+      &:disabled {
+        cursor: default;
+      }
+    }
+    .cancel {
+      background: $tertiary-background;
+      color: $secondary-text;
+    }
+    .save {
+      background: $secondary;
+      color: $white-text;
+      &:disabled {
+        background: $tertiary;
+        color: $secondary-text;
+      }
+    }
+  }
+}

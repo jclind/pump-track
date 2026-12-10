@@ -10,6 +10,7 @@ import { auth, db, emulatorsOn } from './firestore'
 import {
   collection,
   doc,
+  documentId,
   getDoc,
   getDocs,
   onSnapshot,
@@ -26,6 +27,7 @@ import {
 } from './PUMP_TRACK_LS'
 import toast from 'react-hot-toast'
 import { errorMessage, signInErrorMessage } from '../util/errorMessage'
+import { signupBase, signupCandidates } from '../util/username'
 
 const reportError = (error: unknown) => {
   console.log(error)
@@ -60,7 +62,8 @@ const signInWithGoogle = (testAccount?: TestAccount) => {
   return signInWithPopup(auth, new GoogleAuthProvider())
 }
 
-// How many names to try before giving up when the generated one is taken.
+// How many times to pick a name before giving up, when someone else claims
+// the one it picked first.
 const USERNAME_ATTEMPTS = 5
 
 const randomSuffix = () =>
@@ -73,6 +76,23 @@ const isPermissionDenied = (error: unknown) =>
 
 const pickedNoUsername = () =>
   new Error("Couldn't pick a username for your account. Try signing in again.")
+
+// The plain name if nobody has it, then samlee2 and up. With ten of them
+// taken, random digits.
+const pickUsername = async (name: string) => {
+  const candidates = signupCandidates(name)
+  const snap = await getDocs(
+    query(
+      collection(db, 'usernames'),
+      where(documentId(), 'in', candidates)
+    )
+  )
+  const taken = new Set(snap.docs.map(d => d.id))
+  return (
+    candidates.find(candidate => !taken.has(candidate)) ??
+    signupBase(name) + randomSuffix()
+  )
+}
 
 // Creates whatever a sign-up left out. An earlier sign-up can stop after the
 // usernames doc and before the profile (the old two-step sign-up did), so the
@@ -103,20 +123,15 @@ const completeSignup = async (user: User) => {
   // A permission-denied can mean another tab signed up this same uid first.
   // Then the profile exists, or the uid owns a name, and a new name would only
   // fail again, so each try after a loss reads both again.
-  let lost = false
   for (let attempt = 0; attempt < USERNAME_ATTEMPTS; attempt++) {
-    if (lost && (await getDoc(userProfileDocRef)).exists()) return
-    lost = false
+    if (attempt > 0 && (await getDoc(userProfileDocRef)).exists()) return
     const batch = writeBatch(db)
     const owned = await findUsernameForUid(uid)
     if (owned) {
       batch.set(userProfileDocRef, profileFor(owned))
     } else {
-      const suffix =
-        attempt === 0 ? createdAt.toString().slice(-7) : randomSuffix()
-      const username = generateUsername(name, suffix)
+      const username = await pickUsername(name)
       const usernameRef = doc(db, 'usernames', username)
-      if ((await getDoc(usernameRef)).exists()) continue
       batch.set(usernameRef, { uid })
       batch.set(userProfileDocRef, profileFor(username))
     }
@@ -126,7 +141,6 @@ const completeSignup = async (user: User) => {
     } catch (error) {
       // Someone claimed the name, or created this profile, after the reads.
       if (!isPermissionDenied(error)) throw error
-      lost = true
     }
   }
   throw pickedNoUsername()
@@ -184,34 +198,24 @@ export const getUserData = async (
 }
 
 // Calls back with the signed-in user's profile now and on every change. The
-// triggers update its counts a few seconds after a save. Returns a function
-// that stops it.
+// triggers update its counts a few seconds after a save. `fromCache` is true
+// for a copy the server hasn't confirmed. Returns a function that stops it.
 export const watchOwnProfile = (
-  onProfile: (profile: UserProfileDataType) => void
+  onProfile: (profile: UserProfileDataType, fromCache: boolean) => void
 ): (() => void) => {
   const uid = auth?.currentUser?.uid
   if (!uid) return () => {}
   return onSnapshot(
     doc(db, 'userProfileData', uid),
     snap => {
-      if (snap.exists()) onProfile(snap.data() as UserProfileDataType)
+      if (snap.exists()) {
+        onProfile(snap.data() as UserProfileDataType, snap.metadata.fromCache)
+      }
     },
     // The page still has the profile it read when it opened.
     error => console.log(error)
   )
 }
-
-// Usernames end up in URLs (/user/:username) and Firestore doc ids, so keep
-// only lowercase letters, digits and underscores. The rules refuse names over
-// 100 characters, so cap the name part.
-export const usernameBase = (name: string) =>
-  name
-    .normalize('NFD')
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/g, '')
-    .slice(0, 50)
-export const generateUsername = (name: string, suffix: string) =>
-  (usernameBase(name) || 'user') + suffix.replace(/[^a-z0-9_]/g, '')
 
 const findUsernameForUid = async (uid: string) => {
   const q = query(collection(db, 'usernames'), where('uid', '==', uid))
@@ -234,6 +238,17 @@ const readCachedUsername = (uid: string): string | null => {
   }
 }
 
+export const cacheUsername = (uid: string, username: string) => {
+  try {
+    localStorage.setItem(
+      PUMP_TRACK_LS_USERNAME,
+      JSON.stringify({ [uid]: username })
+    )
+  } catch {
+    // Storage off or full; the next call reads the profile again.
+  }
+}
+
 export const getUsername = async (): Promise<string | undefined> => {
   try {
     await signupFinished
@@ -247,12 +262,7 @@ export const getUsername = async (): Promise<string | undefined> => {
       const username: string = profile.exists()
         ? profile.data()?.username ?? ''
         : ''
-      if (username) {
-        localStorage.setItem(
-          PUMP_TRACK_LS_USERNAME,
-          JSON.stringify({ [uid]: username })
-        )
-      }
+      if (username) cacheUsername(uid, username)
       return username
     }
   } catch (error) {
@@ -260,6 +270,11 @@ export const getUsername = async (): Promise<string | undefined> => {
   }
 }
 export const getUIDFromUsername = async (username: string) => {
+  // Your own name needs no lookup, so your pages open with no signal even
+  // when you picked the name on another device. A name never changes hands,
+  // so an old cached one is still yours.
+  const me = auth?.currentUser?.uid
+  if (me && readCachedUsername(me) === username) return me
   try {
     const usernamesRef = doc(db, 'usernames', username)
     const usernameRes = await getDoc(usernamesRef)
@@ -268,6 +283,16 @@ export const getUIDFromUsername = async (username: string) => {
   } catch (error) {
     reportError(error)
   }
+}
+
+// Whether an address is yours, under your username or one you used to have.
+// Undefined when the lookup failed.
+export const isOwnUsername = async (
+  username: string
+): Promise<boolean | undefined> => {
+  if ((await getUsername()) === username) return true
+  const uid = await getUIDFromUsername(username)
+  return uid === undefined ? undefined : uid === auth?.currentUser?.uid
 }
 
 // Stamps lastActiveAt at most once an hour per device. A profile from before

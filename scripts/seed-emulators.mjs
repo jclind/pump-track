@@ -111,6 +111,9 @@ for (const u of users) {
   console.log(`seed-emulators: ${u.displayName} (${u.username}), workouts: ${u.workouts.length}`)
 }
 
+// The kind of name sign-up used to make, so an old link can be tried out.
+await db.doc('usernames/alextester0000001').set({ uid: 'test-alex' })
+
 // People for the friends pages: a list, requests both ways, suggestions, and
 // one long name. Invented, with no sign-in. Alex and Blair start unconnected.
 const PEOPLE = [
@@ -129,7 +132,7 @@ const ALEX = 'test-alex'
 for (const [i, [displayName, totalWorkouts, kind]] of PEOPLE.entries()) {
   const base = displayName.toLowerCase().replace(/[^a-z0-9_]/g, '')
   const uid = `test-${base}`
-  const username = `${base}${String(i + 3).padStart(7, '0')}`
+  const username = base.slice(0, 22)
   const batch = db.batch()
   batch.set(db.doc(`usernames/${username}`), { uid })
   batch.set(db.doc(`userProfileData/${uid}`), {

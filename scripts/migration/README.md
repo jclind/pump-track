@@ -5,6 +5,7 @@ These scripts move friend data from the old subcollections (`friends`, `incoming
 | Script | What it does |
 |---|---|
 | `backup.mjs --out <dir>` | Dumps `userProfileData`, `usernames`, `friendRequestEmailLog`, `usersData` (with subcollections), `friendships`, `friendshipMigrations`, and `migrationState` to JSON. Writes `counts.json` (per uid: workouts, exercises, most exercises in one workout) and `manifest.json`. Read-only. |
+| `clean-usernames.mjs [--apply] [--names]` | Renames accounts that still have a sign-up name ending in seven digits. A dry run unless `--apply`. Old names stay with their owners. |
 | `migrate.mjs --dry-run` | Prints what `--apply` would write. |
 | `migrate.mjs --apply` | Builds pair docs with a marker per pair, then fixes profiles and title maps. After a `--reverse` it rebuilds every pair from the old model and prints `rebuild after reverse: N pair docs replaced, M deleted`. A leftover pair doc whose status changes is deleted and then created, never updated, so `onFriendshipWritten` sends no late "accepted" email. |
 | `migrate.mjs --verify [--counts <file> --allow-drop N]` | Exits 1 on any failure. Skips the old-model check for marked pairs. With `--counts`, each user may have at most N fewer workouts than the backup. |

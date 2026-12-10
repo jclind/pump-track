@@ -31,7 +31,8 @@ service cloud.firestore {
         && getAfter(usernameDoc(request.resource.data.username)).data.uid == me();
       allow update: if signedIn()
         && me() == userID
-        && validProfileUpdate();
+        && validProfileUpdate()
+        && validRename();
 
       // Old friend model, read by 1.9.x tabs until it is removed.
       match /incomingFriendRequests/{friendUID} {
@@ -45,17 +46,32 @@ service cloud.firestore {
       }
     }
 
-    // One claim per account, made in the sign-up batch together with the
-    // profile. exists() sees the state before the batch, getAfter the state
-    // after it. setUsername still writes here with admin access for 1.9.x.
+    // A name is claimed in the same commit that makes it the profile's
+    // username, at sign-up or on a rename. Nobody can change or delete one, so
+    // an old name keeps pointing at its account and its links keep working.
+    // exists() sees the state before the commit, getAfter the state after it.
+    // setUsername still writes here with admin access for 1.9.x.
     match /usernames/{name} {
       allow get, list: if signedIn();
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['uid'])
         && request.resource.data.uid == me()
         && validUsername(name)
-        && getAfter(profile(me())).data.username == name
-        && !exists(profile(me()));
+        && (validChosenUsername(name) || !exists(profile(me())))
+        && getAfter(profile(me())).data.username == name;
+    }
+
+    // A rename points the profile at a name the owner holds and counts itself.
+    // The cap keeps one account from claiming names without end.
+    function validRename() {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let d = request.resource.data;
+      return !changed.hasAny(['username', 'usernameChanges'])
+        || (changed.hasAll(['username', 'usernameChanges'])
+            && d.username is string
+            && getAfter(usernameDoc(d.username)).data.uid == me()
+            && d.usernameChanges == resource.data.get('usernameChanges', 0) + 1
+            && d.usernameChanges <= 20);
     }
 
     // One doc per pair. pairId is the two uids sorted and joined with '_'.
@@ -89,11 +105,20 @@ service cloud.firestore {
   }
 
   // Same checks as setUsername in functions/src/callables.ts, plus the
-  // character set generateUsername produces.
+  // character set usernameBase produces and a few names nobody may hold.
   function validUsername(name) {
     return name.size() > 0 && name.size() <= 100
       && name.matches('^[a-z0-9_]+$')
-      && !name.matches('^__.*__$');
+      && !name.matches('^__.*__$')
+      && !(name in ['admin', 'administrator', 'help', 'mod', 'moderator',
+        'official', 'pumptrack', 'root', 'staff', 'support', 'system', 'user']);
+  }
+
+  // Names people pick for themselves. Sign-up on an older version builds
+  // longer ones, so these limits apply only to a rename. src/util/username.ts
+  // holds the same pattern and list, and its test compares them to this file.
+  function validChosenUsername(name) {
+    return name.matches('^[a-z0-9][a-z0-9_]{1,28}[a-z0-9]$');
   }
 
   // Matches what signupWithGoogle in src/services/auth.ts writes.
@@ -110,12 +135,13 @@ service cloud.firestore {
       && (!('lastActiveAt' in data) || data.lastActiveAt == request.time);
   }
 
-  // The owner may change only these three. The counts belong to triggers.
+  // The owner may change only these. The counts belong to triggers, and
+  // validRename above checks the username.
   // Photos come from the Google account, so photoUrl is '' or Google's host.
   function validProfileUpdate() {
     let changed = request.resource.data.diff(resource.data).affectedKeys();
     let d = request.resource.data;
-    return changed.hasOnly(['displayName', 'photoUrl', 'lastActiveAt'])
+    return changed.hasOnly(['displayName', 'photoUrl', 'lastActiveAt', 'username', 'usernameChanges'])
       && (!('displayName' in changed) || (d.displayName is string
             && d.displayName.size() > 0 && d.displayName.size() <= 100))
       && (!('photoUrl' in changed) || (d.photoUrl is string && d.photoUrl.size() <= 2048

@@ -34,8 +34,6 @@ vi.mock('./firestore', () => ({
 vi.mock('./auth', () => ({
   getUIDFromUsername: async (username: string) =>
     h.lookupFails ? undefined : username === 'ghost' ? null : `uid-${username}`,
-  usernameBase: (name: string) =>
-    name.toLowerCase().replace(/[^a-z0-9_]/g, ''),
 }))
 vi.mock('firebase/auth', () => ({
   onAuthStateChanged: (_auth: unknown, cb: (u: unknown) => void) => {
@@ -94,7 +92,7 @@ vi.mock('firebase/firestore', () => {
       return { exists: () => exists, data: () => (exists ? {} : undefined) }
     },
     getDocs: async (q: { parts: { value?: string }[] }) => {
-      h.queried = q.parts.flatMap(p => p.value ?? [])
+      h.queried.push(...q.parts.flatMap(p => p.value ?? []))
       const page = h.pages.shift() ?? []
       return {
         docs: page.map(d => ({ id: d.id, data: () => d.data })),
@@ -514,26 +512,50 @@ describe('reads', () => {
     expect(res?.map(p => p.username)).toEqual(['c'])
   })
 
-  it('search finds people by the start of their username, minus yourself', async () => {
+  it('search finds people by username or name, once each, minus yourself', async () => {
     h.profiles = {
-      a: { username: 'alextester1', displayName: 'Alex Tester' },
+      a: { username: 'liftking', displayName: 'Alex Tester' },
+      b: { username: 'alexb', displayName: 'Bo' },
+      c: { username: 'zed', displayName: 'Alex Cole' },
       me: { username: 'alexme2', displayName: 'Alex Me' },
     }
     h.pages = [
       [
+        // An old name and the sign-up name of one person.
+        { id: 'alextester', data: { uid: 'a' } },
         { id: 'alextester1', data: { uid: 'a' } },
+        { id: 'alexb', data: { uid: 'b' } },
         { id: 'alexme2', data: { uid: 'me' } },
         { id: 'alexgone3', data: { uid: 'no-profile' } },
       ],
+      [
+        { id: 'c', data: {} },
+        { id: 'a', data: {} },
+        { id: 'me', data: {} },
+      ],
     ]
-    const res = await searchPeople('@Alex ')
-    expect(h.queried).toEqual(['alex', 'alex\uf8ff'])
-    expect(res).toEqual([
-      { uid: 'a', username: 'alextester1', displayName: 'Alex Tester' },
-    ])
+    h.queried = []
+    const res = await searchPeople('alex ')
+    expect(h.queried).toEqual(['alex', 'alex\uf8ff', 'Alex', 'Alex\uf8ff'])
+    expect(res.map(p => p.username).sort()).toEqual(['alexb', 'liftking', 'zed'])
   })
 
-  it('search with nothing a username can hold reads nothing', async () => {
+  it('search capitalizes a name the way Google writes it', async () => {
+    h.queried = []
+    await searchPeople("sam o'brien-lee")
+    expect(h.queried).toContain("Sam O'brien-Lee")
+    h.queried = []
+    await searchPeople('李小')
+    expect(h.queried).toEqual(['李小', '李小\uf8ff'])
+  })
+
+  it('search with an @ looks at usernames only', async () => {
+    h.queried = []
+    await searchPeople('@Alex')
+    expect(h.queried).toEqual(['alex', 'alex\uf8ff'])
+  })
+
+  it('search with nothing a name can hold reads nothing', async () => {
     h.pages = [[{ id: 'a', data: { uid: 'a' } }]]
     expect(await searchPeople('!!')).toEqual([])
     expect(h.pages).toHaveLength(1)
