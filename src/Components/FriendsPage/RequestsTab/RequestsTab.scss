@@ -1,0 +1,47 @@
+@import '../../../helpers.scss';
+
+.requests-tab {
+  // Only sent requests: the label is the first thing on the tab.
+  > .people-label:first-child {
+    margin-top: 0;
+  }
+  .request {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 16px;
+    margin-bottom: 8px;
+    background: $secondary-background;
+    border-radius: $border-radius;
+    .photo {
+      flex-shrink: 0;
+      height: 72px;
+      width: 72px;
+      .avatar {
+        object-fit: cover;
+      }
+    }
+    .words {
+      flex: 1;
+      min-width: 0;
+    }
+    .person-name {
+      color: $primary;
+      font-size: 18px;
+      text-decoration: none;
+      &:focus-visible {
+        outline: 2px solid $secondary;
+        outline-offset: -2px;
+      }
+    }
+    .answers {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 12px;
+      .friend-btn {
+        min-width: 0;
+      }
+    }
+  }
+}

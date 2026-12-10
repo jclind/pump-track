@@ -75,6 +75,16 @@
       align-items: center;
       gap: 0.25rem;
       .value {
+        position: relative;
+        .request-dot {
+          position: absolute;
+          left: calc(100% + 4px);
+          top: 1px;
+          height: 9px;
+          width: 9px;
+          background: $secondary;
+          border-radius: 50%;
+        }
         font-size: 1.2rem;
         font-weight: 800;
         height: 22px;

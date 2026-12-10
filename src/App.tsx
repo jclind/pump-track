@@ -18,13 +18,14 @@ import toast, { Toaster } from 'react-hot-toast'
 import { Lottie } from 'lottie-react'
 import loadingAnimationData from './assets/animations/page-loading.json'
 import Home from './Pages/Home'
-import { Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes } from 'react-router-dom'
 import Layout from './Components/Layout/Layout'
 import Account from './Pages/Account/Account'
 import { PUMP_TRACK_LS_USERNAME } from './services/PUMP_TRACK_LS'
 import Friends from './Pages/Friends/Friends'
-import IncomingRequests from './Components/FriendsPage/IncomingRequests/IncomingRequests'
-import OutgoingRequests from './Components/FriendsPage/OutgoingRequests/OutgoingRequests'
+import FriendsTab from './Components/FriendsPage/FriendsTab/FriendsTab'
+import RequestsTab from './Components/FriendsPage/RequestsTab/RequestsTab'
+import FindTab from './Components/FriendsPage/FindTab/FindTab'
 import NotFound from './Components/NotFound/NotFound'
 import { signInErrorMessage } from './util/errorMessage'
 
@@ -191,8 +192,17 @@ function App() {
               </Layout>
             }
           >
-            <Route path='incoming' element={<IncomingRequests />} />
-            <Route path='outgoing' element={<OutgoingRequests />} />
+            <Route index element={<FriendsTab />} />
+            <Route path='requests' element={<RequestsTab />} />
+            <Route path='find' element={<FindTab />} />
+            {/* The addresses these had before 1.11.0. */}
+            {['incoming', 'outgoing'].map(old => (
+              <Route
+                key={old}
+                path={old}
+                element={<Navigate to='../requests' replace />}
+              />
+            ))}
           </Route>
           <Route
             path='/charts'

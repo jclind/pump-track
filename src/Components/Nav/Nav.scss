@@ -40,9 +40,19 @@ nav {
       }
     }
 
-    // button.exercise-charts-btn {
-
-    // }
+    button.account-btn {
+      position: relative;
+      .request-dot {
+        position: absolute;
+        right: -3px;
+        top: -2px;
+        height: 9px;
+        width: 9px;
+        background: $secondary;
+        border-radius: 50%;
+        box-shadow: 0 0 0 2px $primary-background;
+      }
+    }
 
     button.active {
       color: $primary;
