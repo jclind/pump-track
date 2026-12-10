@@ -1,3 +1,4 @@
+import SyncStatus from './Components/SyncStatus/SyncStatus'
 import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 import Modal from 'react-modal'
 import { auth, emulatorsOn } from './services/firestore'
@@ -28,7 +29,9 @@ import NotFound from './Components/NotFound/NotFound'
 import { signInErrorMessage } from './util/errorMessage'
 
 // chart.js and moment are only needed here, so they load with this page.
-const Charts = lazy(() => import('./Pages/Charts/Charts'))
+const loadCharts = () => import('./Pages/Charts/Charts')
+const Charts = lazy(loadCharts)
+const CHARTS_PRELOAD_MS = 3000
 
 Modal.setAppElement('#root')
 
@@ -115,6 +118,16 @@ function App() {
     }
   }, [signInPhase])
 
+  // Fetched early, so Charts still opens if the signal drops later.
+  const signedIn = Boolean(user)
+  useEffect(() => {
+    if (!signedIn) return
+    const timer = setTimeout(() => {
+      loadCharts().catch(() => {})
+    }, CHARTS_PRELOAD_MS)
+    return () => clearTimeout(timer)
+  }, [signedIn])
+
   // A second click opens a new popup, and Firebase cancels the first one with
   // auth/cancelled-popup-request, which shows nothing.
   const handleSignup = (testAccount?: TestAccount) => {
@@ -147,6 +160,7 @@ function App() {
         </div>
       </div>
       <Toaster />
+      {user && <SyncStatus uid={user.uid} />}
       {user ? (
         <Routes>
           <Route

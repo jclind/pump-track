@@ -1,11 +1,14 @@
 import React, { useState, useEffect } from 'react'
 import './FriendsList.scss'
 import {
-  addFriend,
+  acceptFriendRequestFrom,
+  deleteFriendship,
   getSuggestedFriends,
-  cancelFriendRequest,
+  sendFriendRequestTo,
+  statusWith,
+  SuggestedFriendData,
+  useFriendships,
 } from '../../services/friends'
-import { UserProfileDataType } from '../../types'
 import toast from 'react-hot-toast'
 import Avatar from '../Avatar/Avatar'
 import Skeleton from '@mui/material/Skeleton'
@@ -13,7 +16,7 @@ import styles from '../../_exports.module.scss'
 import { Link } from 'react-router-dom'
 
 type SuggestedFriendProps = {
-  friendData?: UserProfileDataType | null
+  friendData?: SuggestedFriendData | null
   loading?: boolean
 }
 const SuggestedFriend = ({
@@ -22,16 +25,32 @@ const SuggestedFriend = ({
 }: SuggestedFriendProps) => {
   const [requested, setRequested] = useState(false)
 
-  const { displayName, photoUrl, username } = friendData ?? {}
+  const { displayName, photoUrl, username, uid } = friendData ?? {}
+
+  // The list itself loads once, so each card follows the listener.
+  const friendships = useFriendships()
+  const status = uid ? statusWith(friendships, uid) : 'not_friends'
+  useEffect(() => {
+    setRequested(status === 'outgoing')
+  }, [status])
 
   const handleRequestFriend = (
     e: React.MouseEvent<HTMLButtonElement, MouseEvent>
   ) => {
     e.preventDefault()
-    if (username) {
-      if (!requested) {
+    // By uid: looking a username up needs a connection.
+    if (uid) {
+      if (status === 'friends') {
+        return
+      } else if (status === 'incoming') {
+        acceptFriendRequestFrom(uid).catch((err: any) => {
+          toast.error(err?.message || String(err), {
+            position: 'bottom-center',
+          })
+        })
+      } else if (!requested) {
         setRequested(true)
-        addFriend(username).catch((err: any) => {
+        sendFriendRequestTo(uid).catch((err: any) => {
           toast.error(err?.message || String(err), {
             position: 'bottom-center',
           })
@@ -39,7 +58,7 @@ const SuggestedFriend = ({
         })
       } else {
         setRequested(false)
-        cancelFriendRequest(username).catch((err: any) => {
+        deleteFriendship(uid).catch((err: any) => {
           toast.error(err?.message || String(err), {
             position: 'bottom-center',
           })
@@ -88,12 +107,18 @@ const SuggestedFriend = ({
       ) : (
         <button
           className={`request-btn btn-no-styles ${
-            requested ? 'requested' : ''
+            requested || status === 'friends' ? 'requested' : ''
           }`}
           disabled={loading}
           onClick={handleRequestFriend}
         >
-          {requested ? 'Requested' : 'Add'}
+          {status === 'friends'
+            ? 'Friends'
+            : status === 'incoming'
+            ? 'Accept'
+            : requested
+            ? 'Requested'
+            : 'Add'}
         </button>
       )}
     </Link>
@@ -102,7 +127,7 @@ const SuggestedFriend = ({
 
 const FriendsList = () => {
   const [suggestedFriendList, setSuggestedFriendList] = useState<
-    UserProfileDataType[]
+    SuggestedFriendData[]
   >([])
   const [suggestedLoading, setSuggestedLoading] = useState(true)
   const [isSuggestedData, setIsSuggestedData] = useState(true)

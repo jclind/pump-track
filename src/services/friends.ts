@@ -26,6 +26,7 @@ import {
 import { onAuthStateChanged } from 'firebase/auth'
 import { getUIDFromUsername } from './auth'
 import { auth, db } from './firestore'
+import { SyncWrite, saveWrites } from './sync'
 import {
   CombinedFriendsData,
   FriendsStatusType,
@@ -36,6 +37,8 @@ const NOT_SIGNED_IN = 'You need to be signed in to do that.'
 const USER_NOT_FOUND = "Couldn't find that user."
 export const FRIEND_CHANGED = 'That request changed on another device.'
 export const OFFLINE = "You're offline. This will save when you're back."
+export const OFFLINE_READ = "You're offline, so this didn't load."
+export const SAVE_FAILED = "Couldn't save that change. Try again later."
 
 export type Friendship = {
   pairId: string
@@ -79,14 +82,18 @@ export const friendErrorMessage = (error: unknown) => {
   return message || String(error)
 }
 
+// The same for a list that couldn't load, where nothing is waiting to save.
+const loadErrorMessage = (error: unknown) =>
+  errorCode(error) === 'unavailable' ? OFFLINE_READ : friendErrorMessage(error)
+
 const toMillis = (value: unknown) =>
   value instanceof Timestamp
     ? value.toMillis()
     : typeof (value as { toMillis?: () => number })?.toMillis === 'function'
-    ? (value as { toMillis: () => number }).toMillis()
-    : typeof value === 'number'
-    ? value
-    : Date.now()
+      ? (value as { toMillis: () => number }).toMillis()
+      : typeof value === 'number'
+        ? value
+        : Date.now()
 
 const toFriendship = (
   pairId: string,
@@ -168,7 +175,7 @@ export const setFriendshipsUser = (uid: string | null) => {
       // Firestore ends a listener after an error. Forget it so the next
       // subscribe or setFriendshipsUser for this uid starts a new one.
       if (stopSnapshot === stop) stopSnapshot = null
-      setState({ ...state, ready: true, error: friendErrorMessage(error) })
+      setState({ ...state, ready: true, error: loadErrorMessage(error) })
     }
   )
   stopSnapshot = stop
@@ -273,9 +280,23 @@ export const useFriendList = (kind: ListKind) => {
   const pairs = store[kind]
   const [list, setList] = useState<CombinedFriendsData[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Goes up when the signal returns after a failed load, to load again.
+  const [tries, setTries] = useState(0)
 
   useEffect(() => {
-    if (!store.ready) return
+    if (!error) return
+    const onOnline = () => setTries(n => n + 1)
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
+  }, [error])
+
+  // A first snapshot that failed leaves the store ready with no pairs. That
+  // isn't an empty list, so the list stays null and the error shows. A later
+  // error keeps the lists already shown.
+  const neverLoaded = store.error !== null && list === null
+
+  useEffect(() => {
+    if (!store.ready || neverLoaded) return
     let live = true
     combineWithProfiles(pairs)
       .then(res => {
@@ -286,16 +307,16 @@ export const useFriendList = (kind: ListKind) => {
       })
       .catch(err => {
         console.log(err)
-        if (live) setError(friendErrorMessage(err))
+        if (live) setError(loadErrorMessage(err))
       })
     return () => {
       live = false
     }
-  }, [pairs, store.ready])
+  }, [pairs, store.ready, neverLoaded, tries])
 
   return {
     list,
-    loading: !store.ready || (list === null && !error),
+    loading: !store.ready || (list === null && !error && !store.error),
     error: store.error ?? error,
   }
 }
@@ -316,12 +337,23 @@ const uidOf = async (username: string) => {
   return uid as string
 }
 
-const write = async (fn: () => Promise<void>) => {
+// Every friend write goes through saveWrites, so an offline button stops
+// spinning after the short wait and the status line tracks the write.
+const write = async (
+  label: string,
+  write: SyncWrite,
+  ignoreError?: (error: unknown) => boolean | Promise<boolean>,
+  message: (error: unknown) => string = friendErrorMessage
+) => {
   try {
-    await fn()
+    await saveWrites([write], {
+      label,
+      message,
+      ignoreError,
+    })
   } catch (error) {
     console.log(error)
-    throw new Error(friendErrorMessage(error), { cause: error })
+    throw new Error(message(error), { cause: error })
   }
 }
 
@@ -331,16 +363,20 @@ export const sendFriendRequestTo = async (friendUID: string) => {
   const uid = requireUid()
   if (friendUID === uid) throw new Error(USER_NOT_FOUND)
   const pairId = pairOf(uid, friendUID)
-  await write(() =>
-    setDoc(doc(db, 'friendships', pairId), {
-      users: pairId.split('_'),
-      requester: uid,
-      recipient: friendUID,
-      status: 'pending',
-      createdAt: serverTimestamp(),
-      writeId: newWriteId(),
-    })
-  )
+  const ref = doc(db, 'friendships', pairId)
+  const writeId = newWriteId()
+  await write('Friend request', {
+    start: () =>
+      setDoc(ref, {
+        users: pairId.split('_'),
+        requester: uid,
+        recipient: friendUID,
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        writeId,
+      }),
+    journal: { writeId, path: ref.path, kind: 'set' },
+  })
 }
 export const addFriend = async (friendUsername: string) => {
   requireUid()
@@ -349,13 +385,17 @@ export const addFriend = async (friendUsername: string) => {
 
 export const acceptFriendRequestFrom = async (friendUID: string) => {
   const uid = requireUid()
-  await write(() =>
-    updateDoc(doc(db, 'friendships', pairOf(uid, friendUID)), {
-      status: 'accepted',
-      acceptedAt: serverTimestamp(),
-      writeId: newWriteId(),
-    })
-  )
+  const ref = doc(db, 'friendships', pairOf(uid, friendUID))
+  const writeId = newWriteId()
+  await write('Accept', {
+    start: () =>
+      updateDoc(ref, {
+        status: 'accepted',
+        acceptedAt: serverTimestamp(),
+        writeId,
+      }),
+    journal: { writeId, path: ref.path, kind: 'set' },
+  })
 }
 export const acceptFriendRequest = async (friendUsername: string) => {
   requireUid()
@@ -372,23 +412,34 @@ export const deleteFriendship = async (friendUID: string) => {
   const uid = requireUid()
   const pairId = pairOf(uid, friendUID)
   const ref = doc(db, 'friendships', pairId)
-  try {
-    await deleteDoc(ref)
-  } catch (error) {
-    console.log(error)
-    if (errorCode(error) === 'permission-denied') {
-      const gone = await getDocFromServer(ref).then(
-        snap => !snap.exists(),
-        readError => {
-          console.log(readError)
-          return false
-        }
-      )
-      if (gone) return
-      throw new Error(FRIEND_CHANGED, { cause: error })
-    }
-    throw new Error(friendErrorMessage(error), { cause: error })
+  // A refused delete counts as done only if the server has no pair (a
+  // double click, or another tab). Checked when the refusal arrives, even
+  // after the button moved on.
+  const gone = async (error: unknown) => {
+    if (errorCode(error) !== 'permission-denied') return false
+    return getDocFromServer(ref).then(
+      snap => !snap.exists(),
+      readError => {
+        console.log(readError)
+        return false
+      }
+    )
   }
+  await write(
+    'Remove',
+    {
+      start: () => deleteDoc(ref),
+      journal: { writeId: newWriteId(), path: ref.path, kind: 'delete' },
+    },
+    gone,
+    // A refusal that gets here means the server still has the pair, or the
+    // read failed. Nothing changed on another device, so FRIEND_CHANGED
+    // would be false.
+    error =>
+      errorCode(error) === 'permission-denied'
+        ? SAVE_FAILED
+        : friendErrorMessage(error)
+  )
 }
 export const removeFriend = (friendUID: string) => deleteFriendship(friendUID)
 export const removeOutgoingRequest = (friendUID: string) =>
@@ -414,13 +465,36 @@ export const statusWith = (
   return 'not_friends'
 }
 
-export const getFriendshipStatus = async (
-  friendUsername: string
-): Promise<FriendsStatusType | undefined> => {
-  if (!auth?.currentUser?.uid) return undefined
-  const friendUID = await getUIDFromUsername(friendUsername)
-  if (!friendUID) return undefined
-  return statusWith(await whenReady(), friendUID)
+// The status with one user, live from the listener. Null until it's known, and
+// for a null username (your own page, or no such user).
+export const useFriendshipStatus = (
+  username: string | null
+): FriendsStatusType | null => {
+  const store = useFriendships()
+  const [found, setFound] = useState<{ username: string; uid: string } | null>(
+    null
+  )
+
+  useEffect(() => {
+    if (!username) return
+    let live = true
+    const look = () => {
+      getUIDFromUsername(username).then(uid => {
+        if (live && uid) setFound({ username, uid })
+      })
+    }
+    look()
+    // A lookup that failed offline runs again once the signal is back.
+    window.addEventListener('online', look)
+    return () => {
+      live = false
+      window.removeEventListener('online', look)
+    }
+  }, [username])
+
+  if (!username || found?.username !== username) return null
+  if (!store.uid || !store.ready) return null
+  return statusWith(store, found.uid)
 }
 
 // Own count comes from the listener. Another user's count is the
@@ -451,8 +525,9 @@ const SUGGESTION_PAGES = 3
 const SUGGESTIONS_WANTED = 10
 
 // Recently active users, minus self and anyone already in a pair with us.
+export type SuggestedFriendData = UserProfileDataType & { uid: string }
 export const getSuggestedFriends = async (): Promise<
-  UserProfileDataType[] | undefined
+  SuggestedFriendData[] | undefined
 > => {
   const uid = auth?.currentUser?.uid
   if (!uid) return undefined
@@ -464,7 +539,7 @@ export const getSuggestedFriends = async (): Promise<
         p => p.other
       ),
     ])
-    const found: UserProfileDataType[] = []
+    const found: SuggestedFriendData[] = []
     let last: QueryDocumentSnapshot<DocumentData> | null = null
     for (let page = 0; page < SUGGESTION_PAGES; page++) {
       let q = query(
@@ -475,7 +550,9 @@ export const getSuggestedFriends = async (): Promise<
       if (last) q = query(q, startAfter(last))
       const snap = await getDocs(q)
       snap.docs.forEach(d => {
-        if (!skip.has(d.id)) found.push(d.data() as UserProfileDataType)
+        if (!skip.has(d.id)) {
+          found.push({ ...(d.data() as UserProfileDataType), uid: d.id })
+        }
       })
       if (
         snap.docs.length < SUGGESTION_PAGE ||

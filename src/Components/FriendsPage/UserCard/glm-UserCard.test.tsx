@@ -4,17 +4,17 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import UserCard from './UserCard'
 import {
-  acceptFriendRequest,
+  acceptFriendRequestFrom,
   removeFriend,
-  removeIncomingRequest,
+  deleteFriendship,
   removeOutgoingRequest,
 } from '../../../services/friends'
 import { CombinedFriendsData } from '../../../types'
 import toast from 'react-hot-toast'
 
 vi.mock('../../../services/friends', () => ({
-  removeIncomingRequest: vi.fn(async () => {}),
-  acceptFriendRequest: vi.fn(async () => {}),
+  deleteFriendship: vi.fn(async () => {}),
+  acceptFriendRequestFrom: vi.fn(async () => {}),
   removeFriend: vi.fn(async () => {}),
   removeOutgoingRequest: vi.fn(async () => {}),
 }))
@@ -40,8 +40,8 @@ beforeEach(() => {
   vi.clearAllMocks()
 })
 
-// The service functions take different keys: the request ones resolve a
-// username, the friend-list ones take a UID. The fixture's username ('sam')
+// Every action takes the UID, so a cached request works offline without a
+// username lookup. The fixture's username ('sam')
 // and UID ('friend-uid') differ, so a mix-up fails.
 const Harness = ({
   type,
@@ -81,7 +81,7 @@ describe('UserCard', () => {
 
     expect(await screen.findByText(/Friend Added/)).toBeTruthy()
     expect(await screen.findByTestId('counts')).toHaveTextContent('0:1')
-    expect(acceptFriendRequest).toHaveBeenCalledWith('sam')
+    expect(acceptFriendRequestFrom).toHaveBeenCalledWith('friend-uid')
   })
 
   it('denies an incoming request and decrements the incoming count', async () => {
@@ -90,7 +90,7 @@ describe('UserCard', () => {
 
     expect(await screen.findByText(/Friend Denied/)).toBeTruthy()
     expect(await screen.findByTestId('counts')).toHaveTextContent('0:0')
-    expect(removeIncomingRequest).toHaveBeenCalledWith('sam')
+    expect(deleteFriendship).toHaveBeenCalledWith('friend-uid')
   })
 
   it('removes a friend only after confirming', async () => {
@@ -142,7 +142,9 @@ describe('UserCard', () => {
   })
 
   it('keeps an incoming request when accepting fails', async () => {
-    vi.mocked(acceptFriendRequest).mockRejectedValueOnce(new Error('offline'))
+    vi.mocked(acceptFriendRequestFrom).mockRejectedValueOnce(
+      new Error('offline')
+    )
     render(<Harness type='incoming' />)
     fireEvent.click(screen.getByText('Accept'))
 
@@ -154,7 +156,7 @@ describe('UserCard', () => {
   })
 
   it('keeps an incoming request when denying fails', async () => {
-    vi.mocked(removeIncomingRequest).mockRejectedValueOnce(new Error('offline'))
+    vi.mocked(deleteFriendship).mockRejectedValueOnce(new Error('offline'))
     render(<Harness type='incoming' />)
     fireEvent.click(screen.getByText('Deny'))
 
@@ -175,9 +177,7 @@ describe('UserCard', () => {
   })
 
   it('keeps an outgoing request when removing fails', async () => {
-    vi.mocked(removeOutgoingRequest).mockRejectedValueOnce(
-      new Error('offline')
-    )
+    vi.mocked(removeOutgoingRequest).mockRejectedValueOnce(new Error('offline'))
     render(<Harness type='outgoing' />)
     fireEvent.click(screen.getByText('Remove'))
 
@@ -200,8 +200,6 @@ describe('UserCard', () => {
         <UserCard user={null} type='friend' loading={false} />
       </MemoryRouter>
     )
-    expect(container.querySelector('.user-card')).toHaveClass(
-      'disabled-link'
-    )
+    expect(container.querySelector('.user-card')).toHaveClass('disabled-link')
   })
 })

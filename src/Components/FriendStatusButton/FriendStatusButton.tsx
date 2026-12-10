@@ -27,6 +27,11 @@ const FriendStatusButton = ({
   setFriendshipStatus,
   accountUsername,
 }: FriendStatusButtonProps) => {
+  // Puts the button back after a refusal, unless the live list has already
+  // moved it on to something newer.
+  const undo = (shown: FriendsStatusType, before: FriendsStatusType) =>
+    setFriendshipStatus(now => (now === shown ? before : now))
+
   const handleClick = () => {
     if (friendshipStatus === 'not_friends') {
       setFriendshipStatus('outgoing')
@@ -34,7 +39,7 @@ const FriendStatusButton = ({
         toast.error(err?.message || String(err), {
           position: 'bottom-center',
         })
-        setFriendshipStatus('not_friends')
+        undo('outgoing', 'not_friends')
       })
     } else if (friendshipStatus === 'outgoing') {
       setFriendshipStatus('not_friends')
@@ -42,7 +47,7 @@ const FriendStatusButton = ({
         toast.error(err?.message || String(err), {
           position: 'bottom-center',
         })
-        setFriendshipStatus('outgoing')
+        undo('not_friends', 'outgoing')
       })
     } else if (friendshipStatus === 'incoming') {
       setFriendshipStatus('friends')
@@ -50,7 +55,7 @@ const FriendStatusButton = ({
         toast.error(err?.message || String(err), {
           position: 'bottom-center',
         })
-        setFriendshipStatus('incoming')
+        undo('friends', 'incoming')
       })
     }
   }

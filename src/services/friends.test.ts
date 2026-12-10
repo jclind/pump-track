@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
   failNext: null as null | { op: string; error: unknown },
   profiles: {} as Record<string, Record<string, unknown>>,
   profileReads: 0,
+  lookupFails: false,
   pages: [] as { id: string; data: Record<string, unknown> }[][],
   serverPairs: new Set<string>(),
 }))
@@ -30,7 +31,7 @@ vi.mock('./firestore', () => ({
 }))
 vi.mock('./auth', () => ({
   getUIDFromUsername: async (username: string) =>
-    username === 'ghost' ? null : `uid-${username}`,
+    h.lookupFails ? undefined : username === 'ghost' ? null : `uid-${username}`,
 }))
 vi.mock('firebase/auth', () => ({
   onAuthStateChanged: (_auth: unknown, cb: (u: unknown) => void) => {
@@ -78,6 +79,7 @@ vi.mock('firebase/firestore', () => {
     },
     getDoc: async (ref: { path: string }) => {
       h.profileReads++
+      fail('getDoc')
       const data = h.profiles[ref.path.split('/')[1]]
       return { exists: () => !!data, data: () => data }
     },
@@ -107,11 +109,12 @@ vi.mock('firebase/firestore', () => {
 import {
   FRIEND_CHANGED,
   OFFLINE,
+  OFFLINE_READ,
+  SAVE_FAILED,
   acceptFriendRequest,
   addFriend,
   cancelFriendRequest,
   combineWithProfiles,
-  getFriendshipStatus,
   getFriendshipsState,
   getNumberOfFriends,
   getSuggestedFriends,
@@ -121,7 +124,10 @@ import {
   resetFriendshipsStore,
   setFriendshipsUser,
   subscribeFriendships,
+  useFriendList,
+  useFriendshipStatus,
 } from './friends'
+import { act, renderHook, waitFor } from '@testing-library/react'
 
 type Pair = {
   users: string[]
@@ -161,6 +167,7 @@ beforeEach(() => {
   h.authCallback = null
   h.currentUser = { uid: 'me' }
   h.failNext = null
+  h.lookupFails = false
   h.profiles = {}
   h.profileReads = 0
   h.pages = []
@@ -246,7 +253,7 @@ describe('delete of a gone pair', () => {
     push([])
     h.serverPairs.add(pairOf('me', 'uid-sam'))
     h.failNext = { op: 'delete', error: coded('permission-denied') }
-    await expect(removeFriend('uid-sam')).rejects.toThrow(FRIEND_CHANGED)
+    await expect(removeFriend('uid-sam')).rejects.toThrow(SAVE_FAILED)
   })
 
   it('counts as done when refused and the server has no pair', async () => {
@@ -262,7 +269,7 @@ describe('delete of a gone pair', () => {
     h.failNext = { op: 'delete', error: coded('permission-denied') }
     const removing = removeFriend('uid-sam')
     h.failNext = { op: 'serverGet', error: coded('unavailable') }
-    await expect(removing).rejects.toThrow(FRIEND_CHANGED)
+    await expect(removing).rejects.toThrow(SAVE_FAILED)
   })
 })
 
@@ -336,7 +343,7 @@ describe('listener store', () => {
   it('reports a listener error as a message', () => {
     setFriendshipsUser('me')
     h.listeners[0].error(coded('unavailable'))
-    expect(getFriendshipsState().error).toBe(OFFLINE)
+    expect(getFriendshipsState().error).toBe(OFFLINE_READ)
   })
 
   it('restarts a failed listener on the next subscribe and keeps the lists', () => {
@@ -363,6 +370,42 @@ describe('listener store', () => {
     expect(getFriendshipsState().friends.map(p => p.other)).toEqual(['a'])
   })
 
+  it('useFriendList stays null with the error when the first snapshot fails', async () => {
+    setFriendshipsUser('me')
+    const { result } = renderHook(() => useFriendList('friends'))
+    act(() => h.listeners[0].error(coded('unavailable')))
+    await act(async () => {})
+    expect(result.current).toEqual({
+      list: null,
+      loading: false,
+      error: OFFLINE_READ,
+    })
+  })
+
+  it('useFriendList keeps the shown list when a later error comes', async () => {
+    h.profiles = { a: { username: 'alex' } }
+    setFriendshipsUser('me')
+    const { result } = renderHook(() => useFriendList('friends'))
+    act(() => push([pair('me', 'a', 'accepted')]))
+    await waitFor(() => expect(result.current.list).toHaveLength(1))
+    act(() => h.listeners[0].error(coded('unavailable')))
+    await act(async () => {})
+    expect(result.current.list).toHaveLength(1)
+    expect(result.current.error).toBe(OFFLINE_READ)
+  })
+
+  it('useFriendList loads again when the signal returns', async () => {
+    setFriendshipsUser('me')
+    h.failNext = { op: 'getDoc', error: coded('unavailable') }
+    h.profiles = { a: { username: 'alex' } }
+    const { result } = renderHook(() => useFriendList('friends'))
+    act(() => push([pair('me', 'a', 'accepted')]))
+    await waitFor(() => expect(result.current.error).toBe(OFFLINE_READ))
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(result.current.list).toHaveLength(1))
+    expect(result.current.error).toBeNull()
+  })
+
   it('a healthy listener is not restarted by a subscribe', () => {
     setFriendshipsUser('me')
     subscribeFriendships(() => {})
@@ -371,12 +414,39 @@ describe('listener store', () => {
 })
 
 describe('reads', () => {
-  it('friendship status comes from the listener', async () => {
+  it('friendship status follows the listener without a refresh', async () => {
     setFriendshipsUser('me')
-    push([pair('uid-sam', 'me'), pair('me', 'uid-kim', 'accepted')])
-    expect(await getFriendshipStatus('sam')).toBe('incoming')
-    expect(await getFriendshipStatus('kim')).toBe('friends')
-    expect(await getFriendshipStatus('lee')).toBe('not_friends')
+    const { result, rerender } = renderHook(
+      ({ name }) => useFriendshipStatus(name),
+      { initialProps: { name: 'kim' as string | null } }
+    )
+    expect(result.current).toBeNull()
+    act(() => push([pair('me', 'uid-kim')]))
+    await waitFor(() => expect(result.current).toBe('outgoing'))
+    // Kim accepts on another device.
+    act(() => push([pair('me', 'uid-kim', 'accepted')]))
+    expect(result.current).toBe('friends')
+    act(() => push([pair('uid-kim', 'me')]))
+    expect(result.current).toBe('incoming')
+    act(() => push([]))
+    expect(result.current).toBe('not_friends')
+    // Another profile never shows the last one's status.
+    rerender({ name: 'ghost' })
+    expect(result.current).toBeNull()
+    rerender({ name: null })
+    expect(result.current).toBeNull()
+  })
+
+  it('a status lookup that failed offline runs again online', async () => {
+    setFriendshipsUser('me')
+    push([pair('uid-kim', 'me')])
+    h.lookupFails = true
+    const { result } = renderHook(() => useFriendshipStatus('kim'))
+    await act(async () => {})
+    expect(result.current).toBeNull()
+    h.lookupFails = false
+    window.dispatchEvent(new Event('online'))
+    await waitFor(() => expect(result.current).toBe('incoming'))
   })
 
   it("another user's friend count is their profile's numFriends", async () => {
