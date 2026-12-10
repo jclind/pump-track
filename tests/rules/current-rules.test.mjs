@@ -119,5 +119,7 @@ test('usernames: lone client write refused (no profile in batch)', async () => {
 test('collections without a rule refused', async () => {
   await assertFails(getDoc(doc(db(A), 'mail', 'm1')))
   await assertFails(setDoc(doc(db(A), 'mail', 'm1'), { to: ['x'] }))
+  await assertFails(getDoc(doc(db(A), 'outbox', 'm1')))
+  await assertFails(setDoc(doc(db(A), 'outbox', 'm1'), { to: ['x'] }))
   await assertFails(getDoc(doc(db(A), 'friendRequestEmailLog', 'x')))
 })
