@@ -5,6 +5,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   DocumentData,
+  FieldPath,
   QueryDocumentSnapshot,
   Timestamp,
   collection,
@@ -25,9 +26,10 @@ import {
   where,
 } from 'firebase/firestore'
 import { onAuthStateChanged } from 'firebase/auth'
-import { getUIDFromUsername, usernameBase } from './auth'
+import { getUIDFromUsername } from './auth'
 import { auth, db } from './firestore'
 import { SyncWrite, saveWrites } from './sync'
+import { usernameBase } from '../util/username'
 import {
   CombinedFriendsData,
   FriendsStatusType,
@@ -258,6 +260,11 @@ export const getProfile = (uid: string) => {
     cache.set(uid, cached)
   }
   return cached
+}
+
+// After a change to a profile, so the next read gets the new one.
+export const forgetProfile = (uid: string) => {
+  profileCache.delete(uid)
 }
 
 export const combineWithProfiles = async (
@@ -509,34 +516,65 @@ export const getOwnProfile = async () => {
 
 const SEARCH_LIMIT = 10
 
-// People whose username starts with the text. Sign-up builds a username from
-// the display name, so "Alex T" finds alextester0000001.
+// "alex t" -> "Alex T", the way Google writes a name.
+const titleCase = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/(^|[^\p{L}\p{M}'’])\p{L}/gu, letter => letter.toUpperCase())
+
+// Everything in a field that starts with the text.
+const startsWith = (field: string | FieldPath, text: string, max: number) => [
+  where(field, '>=', text),
+  where(field, '<', text + '\uf8ff'),
+  limit(max),
+]
+
+// People whose username or real name starts with the text. An old username
+// still finds its owner, and shows who they are now.
 export const searchPeople = async (
   text: string
 ): Promise<SuggestedFriendData[]> => {
   const me = requireUid()
-  const prefix = usernameBase(text)
-  if (!prefix) return []
-  const snap = await getDocs(
-    query(
-      collection(db, 'usernames'),
-      where(documentId(), '>=', prefix),
-      where(documentId(), '<', prefix + '\uf8ff'),
-      limit(SEARCH_LIMIT)
-    )
-  )
-  const uids = [...new Set(snap.docs.map(d => d.data().uid as string))]
+  const typed = text.trim()
+  const prefix = usernameBase(typed)
+  // "@alex" asks for a username.
+  const name = /\p{L}/u.test(typed) && !typed.startsWith('@') && titleCase(typed)
+  const [byUsername, byName] = await Promise.all([
+    // One person can match twice here, by a name they had and one they have.
+    prefix
+      ? getDocs(
+          query(
+            collection(db, 'usernames'),
+            ...startsWith(documentId(), prefix, SEARCH_LIMIT * 2)
+          )
+        )
+      : null,
+    name
+      ? getDocs(
+          query(
+            collection(db, 'userProfileData'),
+            ...startsWith('displayName', name, SEARCH_LIMIT)
+          )
+        )
+      : null,
+  ])
+  const uids = new Set([
+    ...(byName?.docs.map(d => d.id) ?? []),
+    ...(byUsername?.docs.map(d => d.data().uid as string) ?? []),
+  ])
+  uids.delete(me)
   const found = await Promise.all(
-    uids
-      .filter(uid => uid !== me)
-      .map(async uid => {
-        const profile = await getProfile(uid)
-        return profile && { ...profile, uid }
-      })
+    [...uids].map(async uid => {
+      // Read again, since a username can change while the app is open.
+      forgetProfile(uid)
+      const profile = await getProfile(uid)
+      return profile && { ...profile, uid }
+    })
   )
-  const people = found.filter(person => person !== null)
+  const people = found.filter(person => person !== null).slice(0, SEARCH_LIMIT)
   // With no signal the read answers from the cache, which holds few names.
-  if (snap.metadata.fromCache && !people.length) throw new Error(OFFLINE_READ)
+  const fromCache = byUsername?.metadata.fromCache || byName?.metadata.fromCache
+  if (fromCache && !people.length) throw new Error(OFFLINE_READ)
   return people
 }
 

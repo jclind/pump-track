@@ -9,14 +9,14 @@ export const SEEDED_TEST_ACCOUNTS = [
     uid: 'test-alex',
     email: 'alex@example.com',
     name: 'Alex Tester',
-    username: 'alextester0000001',
+    username: 'alextester',
   },
   {
     sub: 'google-test-blair',
     uid: 'test-blair',
     email: 'blair@example.com',
     name: 'Blair Tester',
-    username: 'blairtester0000002',
+    username: 'blairtester',
   },
 ]
 

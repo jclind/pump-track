@@ -18,6 +18,11 @@
 - Emulator tests need Java 21 or later. `npm run test:rules` checks `firestore.rules` on the Firestore emulator (tests in `tests/rules/`). `npm run test:functions` builds the functions and calls them on the Auth, Firestore, and Functions emulators (tests in `tests/functions/`). `npm run test:migration` runs the migration scripts on seeded emulator data (`tests/migration/`, then `scripts/migration/run-test.sh`). Each script starts its own emulators with `emulators:exec` and stops them when the tests end, so stop `npm run dev:emu` first, since both use the same ports. CI runs all three after the vitest suite.
 - The tests use `node:test`, not vitest. `@firebase/rules-unit-testing` stays pinned at 5.0.2, because 6.x needs `firebase` 13 and the app is on 12.
 
+## Usernames
+
+- `usernames/{name}` says who holds a name, and `username` on the profile says which one they use now. A rename keeps the old name with its owner, so old links and QR codes work, and one account can hold several names. Compare accounts by uid, never by username (`isOwnUsername`).
+- The pattern and the reserved names are in both `src/util/username.ts` and `firestore.rules`. A test checks that they match.
+
 ## Friend emails
 
 - `onFriendshipWritten` writes `outbox/{eventId}`, and `processOutbox` (`functions/src/outbox.ts`) sends it through Gmail. The Gmail address and its app password are the Firebase secrets `SMTP_USER` and `SMTP_PASSWORD`. The repo is public, so neither goes in a commit.

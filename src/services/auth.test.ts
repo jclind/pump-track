@@ -1,14 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
-  generateUsername,
+  getUIDFromUsername,
   getUserData,
   getUsername,
+  isOwnUsername,
   signupWithGoogle,
   updateUserActivity,
+  watchOwnProfile,
 } from './auth'
 import { auth } from './firestore'
 import { signInWithCredential, signInWithPopup, signOut } from 'firebase/auth'
-import { doc, getDocs, updateDoc } from 'firebase/firestore'
+import { doc, getDoc, getDocs, onSnapshot, updateDoc } from 'firebase/firestore'
 import toast from 'react-hot-toast'
 import { PUMP_TRACK_LS_USERNAME } from './PUMP_TRACK_LS'
 
@@ -72,12 +74,17 @@ vi.mock('firebase/firestore', () => ({
       data: () => ({ username: owned?.id ?? 'from-profile' }),
     }
   }),
-  getDocs: vi.fn(async () => ({
-    forEach: (cb: (d: { id: string }) => void) =>
-      usernames.filter(u => u.uid === 'u1').forEach(u => cb({ id: u.id })),
-  })),
-  query: vi.fn(),
-  where: vi.fn(),
+  // Either the names a uid owns, or which of a list of names exist.
+  getDocs: vi.fn(async (q: { op: string; value: string | string[] }) => {
+    const docs = usernames.filter(u =>
+      q.op === 'in' ? q.value.includes(u.id) : u.uid === q.value
+    )
+    return { docs, forEach: (cb: (d: { id: string }) => void) => docs.forEach(cb) }
+  }),
+  documentId: vi.fn(),
+  onSnapshot: vi.fn(() => () => {}),
+  query: vi.fn((_coll: unknown, filter: unknown) => filter),
+  where: vi.fn((_field: unknown, op: string, value: unknown) => ({ op, value })),
   serverTimestamp: vi.fn(() => 'SERVER_TIME'),
   updateDoc: vi.fn(async () => {}),
   writeBatch: vi.fn(() => {
@@ -141,7 +148,7 @@ describe('getUsername', () => {
     releaseCommit()
     await signup
     await lookup
-    expect(found).toBe('samlee8070000')
+    expect(found).toBe('samlee')
   })
 
   it('reads the name from the own profile, and never caches an empty one', async () => {
@@ -175,13 +182,13 @@ describe('signupWithGoogle', () => {
   it('writes the username and profile in one batch for a new user', async () => {
     await signupWithGoogle()
     expect(commits).toEqual([
-      ['usernames/samlee8070000', 'userProfileData/u1'],
+      ['usernames/samlee', 'userProfileData/u1'],
     ])
     expect(profileWrites[0]).toEqual({
       createdAt: new Date(T1).getTime(),
       displayName: 'Sam Lee',
       photoUrl: '',
-      username: 'samlee8070000',
+      username: 'samlee',
       totalWorkouts: 0,
       totalExercises: 0,
       lastActive: new Date(T1).getTime(),
@@ -205,20 +212,34 @@ describe('signupWithGoogle', () => {
     expect(profileWrites[0]).toMatchObject({ username: 'samlee8070000' })
   })
 
-  it('tries another suffix when the username is taken', async () => {
-    usernames.push({ id: 'samlee8070000', uid: 'someone' })
+  it('adds a number only when the plain name is taken', async () => {
+    usernames.push({ id: 'samlee', uid: 'someone' })
     await signupWithGoogle()
+    expect(profileWrites[0].username).toBe('samlee2')
     expect(commits).toHaveLength(1)
-    expect(commits[0][0]).toMatch(/^usernames\/samlee\d{7}$/)
-    expect(commits[0][0]).not.toBe('usernames/samlee8070000')
   })
 
-  it('retries with another suffix when a race loses with permission-denied', async () => {
-    raced.add('samlee8070000')
+  it('fills the first gap in the numbers', async () => {
+    for (const id of ['samlee', 'samlee2', 'samlee4']) {
+      usernames.push({ id, uid: 'someone' })
+    }
+    await signupWithGoogle()
+    expect(profileWrites[0].username).toBe('samlee3')
+  })
+
+  it('uses random digits once ten are taken', async () => {
+    usernames.push({ id: 'samlee', uid: 'someone' })
+    for (let n = 2; n <= 10; n++) usernames.push({ id: `samlee${n}`, uid: 'x' })
+    await signupWithGoogle()
+    expect(profileWrites[0].username).toMatch(/^samlee\d{7}$/)
+  })
+
+  it('takes the next name when someone claims the first one meanwhile', async () => {
+    raced.add('samlee')
+    otherTab = () => usernames.push({ id: 'samlee', uid: 'someone' })
     await signupWithGoogle()
     expect(commits).toHaveLength(1)
-    expect(profileWrites[0].username).toMatch(/^samlee\d{7}$/)
-    expect(profileWrites[0].username).not.toBe('samlee8070000')
+    expect(profileWrites[0].username).toBe('samlee2')
     expect(toast.error).not.toHaveBeenCalled()
   })
 
@@ -253,15 +274,9 @@ describe('signupWithGoogle', () => {
     expect(auth.currentUser).not.toBeNull()
   })
 
-  it('reports an error and signs out when every name is taken', async () => {
-    const random = vi.spyOn(Math, 'random').mockReturnValue(0)
-    usernames.push({ id: 'samlee8070000', uid: 'someone' })
-    usernames.push({ id: 'samlee0000000', uid: 'someone' })
-    try {
-      await signupWithGoogle()
-    } finally {
-      random.mockRestore()
-    }
+  it('reports an error and signs out when every try loses', async () => {
+    raced.add('samlee')
+    await signupWithGoogle()
     expect(commits).toEqual([])
     expect(signOut).toHaveBeenCalled()
     expect(vi.mocked(toast.error).mock.calls[0][0]).toMatch(
@@ -331,7 +346,7 @@ describe('signupWithGoogle when the popup fails', () => {
     const events: string[] = []
     vi.mocked(getDocs).mockImplementationOnce(async () => {
       events.push('profile')
-      return { forEach: () => {} } as never
+      return { docs: [], forEach: () => {} } as never
     })
     await signupWithGoogle(undefined, () => events.push('credential'))
     expect(events).toEqual(['credential', 'profile'])
@@ -360,26 +375,6 @@ describe('signupWithGoogle with a test account', () => {
   })
 })
 
-describe('generateUsername', () => {
-  it('keeps only lowercase letters, digits and underscores', () => {
-    expect(generateUsername('Sam Lee', '123')).toBe('samlee123')
-    expect(generateUsername("José O'Brien-Smith", '1')).toBe(
-      'joseobriensmith1'
-    )
-    expect(generateUsername('a/b?c#d%e.f', '9')).toBe('abcdef9')
-    expect(generateUsername('snake_case', '0')).toBe('snake_case0')
-  })
-
-  it('falls back to user when nothing is left', () => {
-    expect(generateUsername('李小龍', '42')).toBe('user42')
-    expect(generateUsername('', '42')).toBe('user42')
-  })
-
-  it('caps the name part at 50 characters', () => {
-    expect(generateUsername('x'.repeat(80), '1234567')).toHaveLength(57)
-  })
-})
-
 describe('getUserData', () => {
   it('returns null for an unknown username without building a doc ref', async () => {
     expect(await getUserData('nobody')).toBeNull()
@@ -394,6 +389,39 @@ describe('getUserData', () => {
     usernames.push({ id: 'sam', uid: 'u1' })
     profiles.add('u1')
     expect(await getUserData('sam')).toEqual({ username: 'sam' })
+  })
+})
+
+it('watchOwnProfile hears when the server confirms a local copy', () => {
+  ;(auth as { currentUser: unknown }).currentUser = { uid: 'u1' }
+  watchOwnProfile(() => {})
+  expect(vi.mocked(onSnapshot).mock.calls[0][1]).toEqual({
+    includeMetadataChanges: true,
+  })
+})
+
+describe('your own names', () => {
+  beforeEach(() => {
+    ;(auth as { currentUser: unknown }).currentUser = { uid: 'u1' }
+    usernames.push({ id: 'old', uid: 'u1' }, { id: 'kim', uid: 'u2' })
+    localStorage.setItem(PUMP_TRACK_LS_USERNAME, '{"u1":"new"}')
+  })
+
+  it('knows an address under your current or an old username', async () => {
+    expect(await isOwnUsername('new')).toBe(true)
+    expect(await isOwnUsername('old')).toBe(true)
+    expect(await isOwnUsername('kim')).toBe(false)
+    expect(await isOwnUsername('nobody')).toBe(false)
+  })
+
+  it("doesn't call it someone else's when the lookup fails", async () => {
+    vi.mocked(getDoc).mockRejectedValueOnce(new Error('offline'))
+    expect(await isOwnUsername('old')).toBeUndefined()
+  })
+
+  it('looks up your own username without a read', async () => {
+    expect(await getUIDFromUsername('new')).toBe('u1')
+    expect(getDoc).not.toHaveBeenCalled()
   })
 })
 

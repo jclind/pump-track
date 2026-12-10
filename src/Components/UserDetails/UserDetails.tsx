@@ -1,9 +1,10 @@
 import React, { useState } from 'react'
 import './UserDetails.scss'
-import { AiOutlineQrcode } from 'react-icons/ai'
+import { AiOutlineEdit, AiOutlineQrcode } from 'react-icons/ai'
 
 import { UserProfileDataType } from '../../types'
 import FriendQRModal from '../FriendQRModal/FriendQRModal'
+import UsernameModal from '../UsernameModal/UsernameModal'
 import styles from '../../_exports.module.scss'
 import Avatar from '../Avatar/Avatar'
 import Skeleton from '@mui/material/Skeleton'
@@ -26,6 +27,7 @@ const UserDetails = ({
   currUserIsAuthor,
 }: UserDetailsProps) => {
   const [isFriendQRModalOpen, setIsFriendQRModalOpen] = useState(false)
+  const [isUsernameModalOpen, setIsUsernameModalOpen] = useState(false)
 
   const navigate = useNavigate()
 
@@ -96,6 +98,16 @@ const UserDetails = ({
             width={140}
             height={15}
           />
+        ) : currUserIsAuthor ? (
+          <button
+            type='button'
+            className='btn-no-styles edit-username'
+            onClick={() => setIsUsernameModalOpen(true)}
+            aria-label={`@${userData.username}, change username`}
+          >
+            @{userData.username}
+            <AiOutlineEdit className='icon' aria-hidden />
+          </button>
         ) : (
           `@${userData.username}`
         )}
@@ -152,6 +164,13 @@ const UserDetails = ({
           isOpen={isFriendQRModalOpen}
           setIsOpen={setIsFriendQRModalOpen}
           name={userData.displayName}
+          username={userData.username}
+        />
+      ) : null}
+      {userData && !loading && currUserIsAuthor ? (
+        <UsernameModal
+          isOpen={isUsernameModalOpen}
+          onClose={() => setIsUsernameModalOpen(false)}
           username={userData.username}
         />
       ) : null}

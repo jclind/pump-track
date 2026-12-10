@@ -7,7 +7,7 @@
   "screens": [
     {
       "name": "friends",
-      "url": "http://127.0.0.1:3000/user/alextester0000001/friends",
+      "url": "http://127.0.0.1:3000/user/alextester/friends",
       "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.person-row .dots');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()",
       "states": [
         {
@@ -33,12 +33,12 @@
     },
     {
       "name": "requests",
-      "url": "http://127.0.0.1:3000/user/alextester0000001/friends/requests",
+      "url": "http://127.0.0.1:3000/user/alextester/friends/requests",
       "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.request');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()"
     },
     {
       "name": "find",
-      "url": "http://127.0.0.1:3000/user/alextester0000001/friends/find",
+      "url": "http://127.0.0.1:3000/user/alextester/friends/find",
       "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.find-tab .friend-btn');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()",
       "states": [
         {
@@ -67,12 +67,53 @@
     },
     {
       "name": "own-profile",
-      "url": "http://127.0.0.1:3000/user/alextester0000001",
-      "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.user-details .request-dot');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()"
+      "url": "http://127.0.0.1:3000/user/alextester",
+      "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.user-details .request-dot');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()",
+      "states": [
+        {
+          "name": "username",
+          "steps": [
+            {
+              "click": ".edit-username"
+            },
+            {
+              "wait": "!!document.querySelector('#new-username')"
+            }
+          ]
+        },
+        {
+          "name": "username-problem",
+          "steps": [
+            {
+              "click": ".edit-username"
+            },
+            {
+              "wait": "!!document.querySelector('#new-username')"
+            },
+            {
+              "eval": "(()=>{const i=document.querySelector('#new-username');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'a b');i.dispatchEvent(new Event('input',{bubbles:true}))})()"
+            }
+          ]
+        },
+        {
+          "name": "username-long",
+          "steps": [
+            {
+              "click": ".edit-username"
+            },
+            {
+              "wait": "!!document.querySelector('#new-username')"
+            },
+            {
+              "eval": "(()=>{const i=document.querySelector('#new-username');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,'wwwwwwwwwwwwwwwwwwwwwwwwwwwwww');i.dispatchEvent(new Event('input',{bubbles:true}))})()"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "friend-profile",
-      "url": "http://127.0.0.1:3000/user/caseymoreno0000003",
+      "url": "http://127.0.0.1:3000/user/caseymoreno",
       "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.friend-btn');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()",
       "states": [
         {
@@ -87,7 +128,7 @@
     },
     {
       "name": "asking-profile",
-      "url": "http://127.0.0.1:3000/user/emerycole0000006",
+      "url": "http://127.0.0.1:3000/user/emerycole",
       "wait": "(()=>{const o=document.querySelector('.loading-overlay');const ready=document.querySelector('.friend-btn-pair');if(ready&&o&&getComputedStyle(o).opacity==='0')return true;const b=[...document.querySelectorAll('button')].find(b=>b.textContent==='Sign in as Alex Tester');if(b&&!(Date.now()-window.signingIn<3000)){window.signingIn=Date.now();b.click()}return false})()"
     }
   ],
@@ -99,6 +140,26 @@
     {
       "check": "edge",
       "selector": "avatar-initials"
+    },
+    {
+      "check": "overlap",
+      "selector": "username-form"
+    },
+    {
+      "check": "overlap",
+      "selector": "username-message"
+    },
+    {
+      "check": "overlap",
+      "selector": "new-username"
+    },
+    {
+      "check": "overlap",
+      "selector": "last-workout"
+    },
+    {
+      "check": "overlap",
+      "selector": "exercise"
     }
   ]
 }

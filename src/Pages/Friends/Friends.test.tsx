@@ -42,7 +42,11 @@ const setLists = (lists: Partial<Record<Kind, Friend[] | null>>) => {
   h.lists = { friends: [], incoming: [], outgoing: [], ...lists }
 }
 
-vi.mock('../../services/auth', () => ({ getUsername: async () => 'me' }))
+// You're me, and used to be oldme.
+vi.mock('../../services/auth', () => ({
+  isOwnUsername: async (name: string) =>
+    name === 'offline' ? undefined : ['me', 'oldme'].includes(name),
+}))
 vi.mock('../../services/friends', () => ({
   useFriendList: (kind: string) => ({
     list: h.lists[kind],
@@ -123,6 +127,15 @@ describe('Friends page', () => {
   })
 })
 
+describe('Friends page addresses', () => {
+  it.each(['oldme', 'offline'])('stays put at /user/%s', async name => {
+    setLists({ friends: [friend('Sam')] })
+    await open(`/user/${name}/friends`)
+    expect(screen.getByText('Sam')).toBeTruthy()
+    expect(link('Find')).toHaveAttribute('href', `/user/${name}/friends/find`)
+  })
+})
+
 describe('Friends tab', () => {
   it('lists each friend with their workouts and a link to their profile', async () => {
     setLists({ friends: [friend('Sam', 1204), friend('Kim', 1)] })
@@ -148,7 +161,7 @@ describe('Friends tab', () => {
     expect(screen.getByText('No friends yet')).toBeTruthy()
     fireEvent.click(link('Find people'))
     await act(async () => {})
-    expect(screen.getByLabelText('Search by name')).toBeTruthy()
+    expect(screen.getByLabelText('Name or username')).toBeTruthy()
   })
 
   it('shows placeholders while loading', async () => {
@@ -211,7 +224,7 @@ describe('Requests tab', () => {
 describe('Find tab', () => {
   const find = '/user/me/friends/find'
   const type = async (text: string) => {
-    fireEvent.change(screen.getByLabelText('Search by name'), {
+    fireEvent.change(screen.getByLabelText('Name or username'), {
       target: { value: text },
     })
     await act(async () => {
@@ -239,6 +252,7 @@ describe('Find tab', () => {
     await type('rob')
     expect(searchPeople).toHaveBeenCalledWith('rob')
     expect(link(/Robin/)).toHaveAttribute('href', '/user/robin')
+    expect(screen.getByText('@robin')).toBeTruthy()
   })
 
   it('finds people you know by any part of their name, once each', async () => {
@@ -254,6 +268,16 @@ describe('Find tab', () => {
     await type('sam')
     expect(screen.getAllByText('Sam Smith')).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Friends, Sam Smith' })).toBeTruthy()
+  })
+
+  it('finds people you know by username', async () => {
+    const sam = { ...friend('Sam'), username: 'liftking' }
+    setLists({ friends: [sam] })
+    await open(find)
+    await type('@Lift')
+    expect(screen.getByText('@liftking')).toBeTruthy()
+    await type('@')
+    expect(screen.queryByText('@liftking')).toBeNull()
   })
 
   it("offers no button until it knows where you stand", async () => {
