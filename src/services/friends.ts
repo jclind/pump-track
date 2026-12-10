@@ -10,6 +10,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  documentId,
   getDoc,
   getDocFromServer,
   getDocs,
@@ -24,7 +25,7 @@ import {
   where,
 } from 'firebase/firestore'
 import { onAuthStateChanged } from 'firebase/auth'
-import { getUIDFromUsername } from './auth'
+import { getUIDFromUsername, usernameBase } from './auth'
 import { auth, db } from './firestore'
 import { SyncWrite, saveWrites } from './sync'
 import {
@@ -83,7 +84,7 @@ export const friendErrorMessage = (error: unknown) => {
 }
 
 // The same for a list that couldn't load, where nothing is waiting to save.
-const loadErrorMessage = (error: unknown) =>
+export const loadErrorMessage = (error: unknown) =>
   errorCode(error) === 'unavailable' ? OFFLINE_READ : friendErrorMessage(error)
 
 const toMillis = (value: unknown) =>
@@ -331,12 +332,6 @@ const requireUid = () => {
   return uid
 }
 
-const uidOf = async (username: string) => {
-  const uid = await getUIDFromUsername(username)
-  if (!uid) throw new Error(USER_NOT_FOUND)
-  return uid as string
-}
-
 // Every friend write goes through saveWrites, so an offline button stops
 // spinning after the short wait and the status line tracks the write.
 const write = async (
@@ -378,10 +373,6 @@ export const sendFriendRequestTo = async (friendUID: string) => {
     journal: { writeId, path: ref.path, kind: 'set' },
   })
 }
-export const addFriend = async (friendUsername: string) => {
-  requireUid()
-  await sendFriendRequestTo(await uidOf(friendUsername))
-}
 
 export const acceptFriendRequestFrom = async (friendUID: string) => {
   const uid = requireUid()
@@ -396,10 +387,6 @@ export const acceptFriendRequestFrom = async (friendUID: string) => {
       }),
     journal: { writeId, path: ref.path, kind: 'set' },
   })
-}
-export const acceptFriendRequest = async (friendUsername: string) => {
-  requireUid()
-  await acceptFriendRequestFrom(await uidOf(friendUsername))
 }
 
 // Cancel, decline, and remove are all one delete. The rules refuse a delete
@@ -441,17 +428,6 @@ export const deleteFriendship = async (friendUID: string) => {
         : friendErrorMessage(error)
   )
 }
-export const removeFriend = (friendUID: string) => deleteFriendship(friendUID)
-export const removeOutgoingRequest = (friendUID: string) =>
-  deleteFriendship(friendUID)
-export const removeIncomingRequest = async (friendUsername: string) => {
-  requireUid()
-  await deleteFriendship(await uidOf(friendUsername))
-}
-export const cancelFriendRequest = async (friendUsername: string) => {
-  requireUid()
-  await deleteFriendship(await uidOf(friendUsername))
-}
 
 // ---------- reads ----------
 
@@ -465,11 +441,11 @@ export const statusWith = (
   return 'not_friends'
 }
 
-// The status with one user, live from the listener. Null until it's known, and
-// for a null username (your own page, or no such user).
-export const useFriendshipStatus = (
+// Where you stand with one user, live from the listener. Null until it's
+// known, and for a null username (your own page, or no such user).
+export const useFriendship = (
   username: string | null
-): FriendsStatusType | null => {
+): { uid: string; status: FriendsStatusType } | null => {
   const store = useFriendships()
   const [found, setFound] = useState<{ username: string; uid: string } | null>(
     null
@@ -494,7 +470,7 @@ export const useFriendshipStatus = (
 
   if (!username || found?.username !== username) return null
   if (!store.uid || !store.ready) return null
-  return statusWith(store, found.uid)
+  return { uid: found.uid, status: statusWith(store, found.uid) }
 }
 
 // Own count comes from the listener. Another user's count is the
@@ -518,6 +494,43 @@ export const getNumberOfFriends = async (username: string | null = null) => {
 export const getNumIncoming = async () => {
   if (!auth?.currentUser?.uid) return undefined
   return (await whenReady()).incoming.length
+}
+
+export const getOwnProfile = async () => {
+  const uid = auth?.currentUser?.uid
+  return uid ? getProfile(uid) : null
+}
+
+const SEARCH_LIMIT = 10
+
+// People whose username starts with the text. Sign-up builds a username from
+// the display name, so "Alex T" finds alextester0000001.
+export const searchPeople = async (
+  text: string
+): Promise<SuggestedFriendData[]> => {
+  const me = requireUid()
+  const prefix = usernameBase(text)
+  if (!prefix) return []
+  const snap = await getDocs(
+    query(
+      collection(db, 'usernames'),
+      where(documentId(), '>=', prefix),
+      where(documentId(), '<', prefix + '\uf8ff'),
+      limit(SEARCH_LIMIT)
+    )
+  )
+  // With no signal the read answers from the cache, which may hold no names.
+  if (snap.metadata.fromCache && snap.empty) throw new Error(OFFLINE_READ)
+  const uids = [...new Set(snap.docs.map(d => d.data().uid as string))]
+  const found = await Promise.all(
+    uids
+      .filter(uid => uid !== me)
+      .map(async uid => {
+        const profile = await getProfile(uid)
+        return profile && { ...profile, uid }
+      })
+  )
+  return found.filter(person => person !== null)
 }
 
 const SUGGESTION_PAGE = 20

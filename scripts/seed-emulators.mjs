@@ -14,7 +14,7 @@ if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_
 const require = createRequire(new URL('../functions/package.json', import.meta.url))
 const { initializeApp } = require('firebase-admin/app')
 const { getAuth } = require('firebase-admin/auth')
-const { getFirestore } = require('firebase-admin/firestore')
+const { getFirestore, Timestamp } = require('firebase-admin/firestore')
 
 // The app's own parser builds the exercises, so seeded workouts have the
 // same shape as ones typed into the app.
@@ -96,7 +96,56 @@ for (const u of users) {
     totalWorkouts: u.workouts.length,
     totalExercises: numExercises,
     lastActive: now - DAY,
+    lastActiveAt: Timestamp.fromMillis(now - DAY),
   })
   await batch.commit()
   console.log(`seed-emulators: ${u.displayName} (${u.username}), workouts: ${u.workouts.length}`)
 }
+
+// People for the friends pages: a list, requests both ways, suggestions, and
+// one long name. Invented, with no sign-in. Alex and Blair start unconnected.
+const PEOPLE = [
+  ['Casey Moreno', 112, 'friend'],
+  ['Devon Park', 38, 'friend'],
+  ['Maximiliana Featherstonehaugh-Ortega', 1204, 'friend'],
+  ['Emery Cole', 9, 'incoming'],
+  ['Quinn Bellamy', 5, 'incoming'],
+  ['Frankie Adebayo', 61, 'outgoing'],
+  ['Gray Lindholm', 27],
+  ['Harper Nguyen', 84],
+  ['Indigo Reyes', 1],
+  ['Jules Okafor', 0],
+]
+const ALEX = 'test-alex'
+for (const [i, [displayName, totalWorkouts, kind]] of PEOPLE.entries()) {
+  const base = displayName.toLowerCase().replace(/[^a-z0-9_]/g, '')
+  const uid = `test-${base}`
+  const username = `${base}${String(i + 3).padStart(7, '0')}`
+  const batch = db.batch()
+  batch.set(db.doc(`usernames/${username}`), { uid })
+  batch.set(db.doc(`userProfileData/${uid}`), {
+    createdAt: now - 30 * DAY,
+    displayName,
+    photoUrl: '',
+    username,
+    totalWorkouts,
+    totalExercises: totalWorkouts * 3,
+    lastActive: now - (i + 2) * DAY,
+    lastActiveAt: Timestamp.fromMillis(now - (i + 2) * DAY),
+  })
+  if (kind) {
+    const users = [ALEX, uid].sort()
+    const requester = kind === 'outgoing' ? ALEX : uid
+    const at = Timestamp.fromMillis(now - (i + 1) * DAY)
+    batch.set(db.doc(`friendships/${users.join('_')}`), {
+      users,
+      requester,
+      recipient: requester === ALEX ? uid : ALEX,
+      status: kind === 'friend' ? 'accepted' : 'pending',
+      createdAt: at,
+      ...(kind === 'friend' ? { acceptedAt: at } : {}),
+    })
+  }
+  await batch.commit()
+}
+console.log(`seed-emulators: ${PEOPLE.length} more people for Alex's friends pages`)

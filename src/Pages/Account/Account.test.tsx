@@ -10,6 +10,7 @@ import toast from 'react-hot-toast'
 // A status the test can change under a mounted page, like the listener does.
 const h = vi.hoisted(() => ({
   status: 'not_friends' as string,
+  incoming: [] as unknown[],
   subs: new Set<() => void>(),
 }))
 const setStatus = (status: FriendsStatusType) =>
@@ -33,8 +34,11 @@ vi.mock('../../services/friends', async () => {
   const { useSyncExternalStore } = await import('react')
   return {
     getNumberOfFriends: vi.fn(async () => 0),
-    useFriendships: () => ({ ready: true, friends: [] }),
-    useFriendshipStatus: (name: string | null) => {
+    acceptFriendRequestFrom: vi.fn(),
+    deleteFriendship: vi.fn(),
+    sendFriendRequestTo: vi.fn(),
+    useFriendships: () => ({ ready: true, friends: [], incoming: h.incoming }),
+    useFriendship: (name: string | null) => {
       const status = useSyncExternalStore(
         fn => {
           h.subs.add(fn)
@@ -42,15 +46,12 @@ vi.mock('../../services/friends', async () => {
         },
         () => h.status
       )
-      return name ? status : null
+      return name ? { uid: `uid-${name}`, status } : null
     },
   }
 })
-// Only your own page shows these two, and they fetch data of their own.
+// Only your own page shows this, and it fetches data of its own.
 vi.mock('../../Components/LastWorkout/LastWorkout', () => ({
-  default: () => null,
-}))
-vi.mock('../../Components/FriendsList/FriendsList', () => ({
   default: () => null,
 }))
 vi.mock('../../Components/NoDataAnimation/NoDataAnimation', () => ({
@@ -94,15 +95,17 @@ describe('Account', () => {
         </Routes>
       </MemoryRouter>
     )
-    expect(await screen.findByText('requested')).toBeTruthy()
+    expect(await screen.findByText('Requested')).toBeTruthy()
 
     // Kim declines, then sends one back, then it's accepted elsewhere.
     setStatus('not_friends')
-    expect(screen.getByText('add friend')).toBeTruthy()
+    expect(screen.getByText('Add friend')).toBeTruthy()
     setStatus('incoming')
-    expect(screen.getByText('accept request')).toBeTruthy()
+    expect(screen.getByText('Accept')).toBeTruthy()
+    expect(screen.getByText('Decline')).toBeTruthy()
     setStatus('friends')
-    expect(screen.queryByText('accept request')).toBeNull()
+    expect(screen.queryByText('Accept')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Friends' })).toBeTruthy()
   })
 
   it("a read that failed isn't shown as User not found, and retries", async () => {
@@ -156,6 +159,7 @@ describe('Account', () => {
       </MemoryRouter>
     )
     expect(await screen.findByText('41')).toBeTruthy()
+    expect(screen.queryByLabelText('Friend request waiting')).toBeNull()
     // The count can show before the page starts watching the profile.
     await waitFor(() => expect(send).toBeTypeOf('function'))
 

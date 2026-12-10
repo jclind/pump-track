@@ -1,0 +1,48 @@
+@import '../../../helpers.scss';
+
+.friend-btn {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  // Wide enough for "Requested", so Add doesn't change size when it turns
+  // into it.
+  min-width: 112px;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 700;
+
+  &.primary {
+    background: $secondary;
+    color: $white-text;
+  }
+  &.soft {
+    background: $tertiary;
+    color: $primary;
+  }
+  &.quiet {
+    background: $tertiary-background;
+    color: $secondary-text;
+  }
+  &:focus-visible {
+    outline: 2px solid $secondary;
+    outline-offset: 2px;
+  }
+  .caret {
+    height: 6px;
+    width: 10px;
+    path {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+    }
+  }
+}
+.friend-btn-pair {
+  display: flex;
+  gap: 8px;
+}

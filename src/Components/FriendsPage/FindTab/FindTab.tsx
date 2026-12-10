@@ -1,0 +1,174 @@
+import React, { useEffect, useState } from 'react'
+import './FindTab.scss'
+import { AiOutlineQrcode, AiOutlineSearch } from 'react-icons/ai'
+import FriendButton from '../FriendButton/FriendButton'
+import PersonRow, { LoadingRows, PeopleMessage } from '../PersonRow/PersonRow'
+import FriendQRModal from '../../FriendQRModal/FriendQRModal'
+import {
+  getOwnProfile,
+  getSuggestedFriends,
+  loadErrorMessage,
+  searchPeople,
+  statusWith,
+  useFriendList,
+  useFriendships,
+} from '../../../services/friends'
+import { Person, personName, toPerson } from '../../../util/person'
+import { UserProfileDataType } from '../../../types'
+
+const SEARCH_WAIT_MS = 250
+
+type Search = { text: string; people: Person[]; error: string | null }
+
+const FindTab = () => {
+  const friendships = useFriendships()
+  const friends = useFriendList('friends').list
+  const incoming = useFriendList('incoming').list
+  const outgoing = useFriendList('outgoing').list
+
+  // Null while loading, undefined when the load failed.
+  const [suggested, setSuggested] = useState<Person[] | null | undefined>(null)
+  const [text, setText] = useState('')
+  const [search, setSearch] = useState<Search | null>(null)
+  const [me, setMe] = useState<UserProfileDataType | null>(null)
+  const [isQROpen, setIsQROpen] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    getSuggestedFriends().then(res => {
+      if (live) setSuggested(res)
+    })
+    getOwnProfile()
+      .then(res => {
+        if (live) setMe(res)
+      })
+      .catch(error => console.log(error))
+    return () => {
+      live = false
+    }
+  }, [])
+
+  const typed = text.trim()
+  useEffect(() => {
+    if (!typed) return
+    let live = true
+    const done = (people: Person[], error: string | null) => {
+      if (live) setSearch({ text: typed, people, error })
+    }
+    const timer = setTimeout(() => {
+      searchPeople(typed).then(
+        people => done(people, null),
+        error => {
+          console.log(error)
+          done([], loadErrorMessage(error))
+        }
+      )
+    }, SEARCH_WAIT_MS)
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
+  }, [typed])
+
+  const row = (person: Person) => (
+    <PersonRow key={person.uid} person={person}>
+      {friendships.ready && (
+        <FriendButton
+          uid={person.uid}
+          name={personName(person)}
+          status={statusWith(friendships, person.uid)}
+        />
+      )}
+    </PersonRow>
+  )
+
+  // The search reads usernames, which start with the first name. People
+  // already on screen somewhere match on any part of their name, at once.
+  const results = () => {
+    const found = new Map<string, Person>()
+    const known = [
+      ...[friends, incoming, outgoing].flatMap(l => (l ?? []).map(toPerson)),
+      ...(suggested ?? []),
+    ]
+    known
+      .filter(p => personName(p).toLowerCase().includes(typed.toLowerCase()))
+      .forEach(p => found.set(p.uid, p))
+    const answer = search?.text === typed ? search : null
+    answer?.people.forEach(p => found.set(p.uid, p))
+
+    if (found.size) {
+      return <div className='people'>{[...found.values()].map(row)}</div>
+    }
+    if (!answer) return <LoadingRows />
+    return (
+      <PeopleMessage>
+        {answer.error ? (
+          <>
+            Couldn't search
+            <p>{answer.error}</p>
+          </>
+        ) : (
+          'No one by that name'
+        )}
+      </PeopleMessage>
+    )
+  }
+
+  return (
+    <div className='find-tab'>
+      <div className='friends-search'>
+        <label className='field'>
+          <AiOutlineSearch className='icon' aria-hidden />
+          <input
+            type='search'
+            placeholder='Search by name'
+            aria-label='Search by name'
+            autoComplete='off'
+            autoCapitalize='none'
+            spellCheck={false}
+            value={text}
+            onChange={e => setText(e.target.value)}
+          />
+        </label>
+        <button
+          type='button'
+          className='qr-btn'
+          aria-label='Show your QR code'
+          disabled={!me}
+          onClick={() => setIsQROpen(true)}
+        >
+          <AiOutlineQrcode className='icon' aria-hidden />
+        </button>
+      </div>
+
+      {typed ? (
+        <div className='search-results'>{results()}</div>
+      ) : suggested === undefined ? (
+        <>
+          <h2 className='people-label'>Suggested</h2>
+          <PeopleMessage>Couldn't load suggestions</PeopleMessage>
+        </>
+      ) : suggested === null || suggested.length > 0 ? (
+        <>
+          <h2 className='people-label'>Suggested</h2>
+          {suggested ? (
+            <div className='people'>{suggested.map(row)}</div>
+          ) : (
+            <LoadingRows />
+          )}
+        </>
+      ) : null}
+
+      {me && (
+        <FriendQRModal
+          isOpen={isQROpen}
+          setIsOpen={setIsQROpen}
+          name={me.displayName}
+          username={me.username}
+        />
+      )}
+    </div>
+  )
+}
+
+export default FindTab

@@ -3,14 +3,14 @@ import './Account.scss'
 import UserDetails from '../../Components/UserDetails/UserDetails'
 import { useParams } from 'react-router-dom'
 import { getUserData, getUsername, watchOwnProfile } from '../../services/auth'
-import { FriendsStatusType, UserProfileDataType } from '../../types'
-import FriendsList from '../../Components/FriendsList/FriendsList'
+import { UserProfileDataType } from '../../types'
 import {
   getNumberOfFriends,
   useFriendships,
-  useFriendshipStatus,
+  useFriendship,
 } from '../../services/friends'
-import FriendStatusButton from '../../Components/FriendStatusButton/FriendStatusButton'
+import FriendButton from '../../Components/FriendsPage/FriendButton/FriendButton'
+import { personName } from '../../util/person'
 import LastWorkout from '../../Components/LastWorkout/LastWorkout'
 import NotFound from '../../Components/NotFound/NotFound'
 
@@ -19,8 +19,6 @@ const AccountPage = () => {
   const [ownProfile, setOwnProfile] = useState<UserProfileDataType | null>(null)
   const [numFriends, setNumFriends] = useState<number | null>(null)
   const [currUserIsAuthor, setCurrUserIsAuthor] = useState<boolean | null>(null)
-  const [friendshipStatus, setFriendshipStatus] =
-    useState<FriendsStatusType | null>(null)
   const [userDetailsLoading, setUserDetailsLoading] = useState(true)
   const [userNotFound, setUserNotFound] = useState(false)
   const { username } = useParams()
@@ -68,14 +66,10 @@ const AccountPage = () => {
     return watchOwnProfile(setOwnProfile)
   }, [currUserIsAuthor])
 
-  // Live, so the button follows what the other person does. The button also
-  // sets the status itself on a click, ahead of the write.
-  const liveStatus = useFriendshipStatus(
+  // Live, so the button follows what the other person does.
+  const friendship = useFriendship(
     currUserIsAuthor === false && username && !userNotFound ? username : null
   )
-  useEffect(() => {
-    setFriendshipStatus(liveStatus)
-  }, [liveStatus])
   const friendships = useFriendships()
 
   if (!username) return null
@@ -101,20 +95,20 @@ const AccountPage = () => {
             ? friendships.friends.length
             : numFriends
         }
+        numIncoming={currUserIsAuthor ? friendships.incoming.length : 0}
         currUserIsAuthor={currUserIsAuthor}
       />
       {currUserIsAuthor && <LastWorkout />}
-      {currUserIsAuthor === false &&
-        friendshipStatus &&
-        friendshipStatus !== 'friends' && (
-          <FriendStatusButton
-            friendshipStatus={friendshipStatus}
-            setFriendshipStatus={setFriendshipStatus}
-            accountUsername={username}
+      {currUserIsAuthor === false && friendship && userData && (
+        <div className='friend-action'>
+          <FriendButton
+            uid={friendship.uid}
+            name={personName(userData)}
+            status={friendship.status}
+            onProfile
           />
-        )}
-
-      {currUserIsAuthor && <FriendsList />}
+        </div>
+      )}
     </div>
   )
 }

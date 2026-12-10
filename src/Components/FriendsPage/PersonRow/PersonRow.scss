@@ -1,0 +1,77 @@
+@import '../../../helpers.scss';
+
+.people {
+  background: $secondary-background;
+  border-radius: $border-radius;
+}
+.people-message {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 1rem;
+  min-height: 204px;
+  padding: 1rem;
+  box-sizing: border-box;
+  color: $placeholder-color;
+  font-weight: 700;
+  text-align: center;
+  p {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+}
+.person-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 68px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+
+  & + .person-row {
+    border-top: 1px solid $border-color;
+  }
+  .person {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    border-radius: $border-radius;
+    color: $primary;
+    text-decoration: none;
+    &:focus-visible {
+      outline: 2px solid $secondary;
+      outline-offset: 2px;
+    }
+  }
+  .photo {
+    flex-shrink: 0;
+    height: 44px;
+    width: 44px;
+    .avatar {
+      object-fit: cover;
+    }
+  }
+  .words {
+    min-width: 0;
+  }
+}
+.person-name {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 1.25;
+  font-weight: 700;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.person-row .detail {
+  color: $placeholder-color;
+  font-size: 13px;
+  line-height: 1.3;
+  font-weight: 600;
+}

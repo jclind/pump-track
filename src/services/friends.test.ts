@@ -19,6 +19,8 @@ const h = vi.hoisted(() => ({
   lookupFails: false,
   pages: [] as { id: string; data: Record<string, unknown> }[][],
   serverPairs: new Set<string>(),
+  offline: false,
+  queried: [] as string[],
 }))
 
 vi.mock('./firestore', () => ({
@@ -32,6 +34,8 @@ vi.mock('./firestore', () => ({
 vi.mock('./auth', () => ({
   getUIDFromUsername: async (username: string) =>
     h.lookupFails ? undefined : username === 'ghost' ? null : `uid-${username}`,
+  usernameBase: (name: string) =>
+    name.toLowerCase().replace(/[^a-z0-9_]/g, ''),
 }))
 vi.mock('firebase/auth', () => ({
   onAuthStateChanged: (_auth: unknown, cb: (u: unknown) => void) => {
@@ -61,6 +65,7 @@ vi.mock('firebase/firestore', () => {
     doc: (_db: unknown, ...path: string[]) => ({ path: path.join('/') }),
     where: (_f: string, _op: string, value: string) => ({ value }),
     query: (base: object, ...parts: object[]) => ({ ...base, parts }),
+    documentId: () => '__name__',
     orderBy: () => ({}),
     limit: () => ({}),
     startAfter: () => ({}),
@@ -88,9 +93,14 @@ vi.mock('firebase/firestore', () => {
       const exists = h.serverPairs.has(ref.path.split('/')[1])
       return { exists: () => exists, data: () => (exists ? {} : undefined) }
     },
-    getDocs: async () => {
+    getDocs: async (q: { parts: { value?: string }[] }) => {
+      h.queried = q.parts.flatMap(p => p.value ?? [])
       const page = h.pages.shift() ?? []
-      return { docs: page.map(d => ({ id: d.id, data: () => d.data })) }
+      return {
+        docs: page.map(d => ({ id: d.id, data: () => d.data })),
+        empty: page.length === 0,
+        metadata: { fromCache: h.offline },
+      }
     },
     onSnapshot: (
       q: { parts: { value: string }[] },
@@ -111,21 +121,20 @@ import {
   OFFLINE,
   OFFLINE_READ,
   SAVE_FAILED,
-  acceptFriendRequest,
-  addFriend,
-  cancelFriendRequest,
+  acceptFriendRequestFrom,
   combineWithProfiles,
+  deleteFriendship,
   getFriendshipsState,
   getNumberOfFriends,
   getSuggestedFriends,
   pairOf,
-  removeFriend,
-  removeIncomingRequest,
   resetFriendshipsStore,
+  searchPeople,
+  sendFriendRequestTo,
   setFriendshipsUser,
   subscribeFriendships,
   useFriendList,
-  useFriendshipStatus,
+  useFriendship,
 } from './friends'
 import { act, renderHook, waitFor } from '@testing-library/react'
 
@@ -172,6 +181,7 @@ beforeEach(() => {
   h.profileReads = 0
   h.pages = []
   h.serverPairs = new Set()
+  h.offline = false
 })
 
 describe('pairOf', () => {
@@ -183,7 +193,7 @@ describe('pairOf', () => {
 
 describe('writes', () => {
   it('send request writes one pending pair doc with a writeId', async () => {
-    await addFriend('sam')
+    await sendFriendRequestTo('uid-sam')
     expect(h.writes).toHaveLength(1)
     const w = h.writes[0]
     expect(w.op).toBe('set')
@@ -199,7 +209,7 @@ describe('writes', () => {
   })
 
   it('accept updates status, acceptedAt, and writeId only', async () => {
-    await acceptFriendRequest('sam')
+    await acceptFriendRequestFrom('uid-sam')
     expect(h.writes[0].op).toBe('update')
     expect(Object.keys(h.writes[0].data ?? {}).sort()).toEqual([
       'acceptedAt',
@@ -210,38 +220,36 @@ describe('writes', () => {
   })
 
   it('cancel, decline, and remove all delete the pair doc', async () => {
-    await cancelFriendRequest('sam')
-    await removeIncomingRequest('sam')
-    await removeFriend('uid-sam')
-    expect(h.writes.map(w => `${w.op} ${w.path}`)).toEqual(
-      Array(3).fill(`delete friendships/${pairOf('me', 'uid-sam')}`)
-    )
+    await deleteFriendship('uid-sam')
+    expect(h.writes.map(w => `${w.op} ${w.path}`)).toEqual([
+      `delete friendships/${pairOf('me', 'uid-sam')}`,
+    ])
   })
 
-  it('refuses an unknown user without writing', async () => {
-    await expect(addFriend('ghost')).rejects.toThrow(/find that user/)
+  it('refuses a request to yourself without writing', async () => {
+    await expect(sendFriendRequestTo('me')).rejects.toThrow(/find that user/)
     expect(h.writes).toEqual([])
   })
 
   it('refuses when signed out', async () => {
     h.currentUser = null
-    await expect(addFriend('sam')).rejects.toThrow(/signed in/)
+    await expect(sendFriendRequestTo('uid-sam')).rejects.toThrow(/signed in/)
     expect(h.writes).toEqual([])
   })
 
   it('maps permission-denied on send to the changed-on-another-device message', async () => {
     h.failNext = { op: 'set', error: coded('permission-denied') }
-    await expect(addFriend('sam')).rejects.toThrow(FRIEND_CHANGED)
+    await expect(sendFriendRequestTo('uid-sam')).rejects.toThrow(FRIEND_CHANGED)
   })
 
   it('maps permission-denied on accept the same way', async () => {
     h.failNext = { op: 'update', error: coded('permission-denied') }
-    await expect(acceptFriendRequest('sam')).rejects.toThrow(FRIEND_CHANGED)
+    await expect(acceptFriendRequestFrom('uid-sam')).rejects.toThrow(FRIEND_CHANGED)
   })
 
   it('maps unavailable to the offline message', async () => {
     h.failNext = { op: 'set', error: coded('unavailable') }
-    await expect(addFriend('sam')).rejects.toThrow(OFFLINE)
+    await expect(sendFriendRequestTo('uid-sam')).rejects.toThrow(OFFLINE)
   })
 })
 
@@ -253,21 +261,21 @@ describe('delete of a gone pair', () => {
     push([])
     h.serverPairs.add(pairOf('me', 'uid-sam'))
     h.failNext = { op: 'delete', error: coded('permission-denied') }
-    await expect(removeFriend('uid-sam')).rejects.toThrow(SAVE_FAILED)
+    await expect(deleteFriendship('uid-sam')).rejects.toThrow(SAVE_FAILED)
   })
 
   it('counts as done when refused and the server has no pair', async () => {
     setFriendshipsUser('me')
     push([])
     h.failNext = { op: 'delete', error: coded('permission-denied') }
-    await expect(removeFriend('uid-sam')).resolves.toBeUndefined()
+    await expect(deleteFriendship('uid-sam')).resolves.toBeUndefined()
   })
 
   it('throws when refused and the server read fails', async () => {
     setFriendshipsUser('me')
     push([])
     h.failNext = { op: 'delete', error: coded('permission-denied') }
-    const removing = removeFriend('uid-sam')
+    const removing = deleteFriendship('uid-sam')
     h.failNext = { op: 'serverGet', error: coded('unavailable') }
     await expect(removing).rejects.toThrow(SAVE_FAILED)
   })
@@ -417,19 +425,19 @@ describe('reads', () => {
   it('friendship status follows the listener without a refresh', async () => {
     setFriendshipsUser('me')
     const { result, rerender } = renderHook(
-      ({ name }) => useFriendshipStatus(name),
+      ({ name }) => useFriendship(name),
       { initialProps: { name: 'kim' as string | null } }
     )
     expect(result.current).toBeNull()
     act(() => push([pair('me', 'uid-kim')]))
-    await waitFor(() => expect(result.current).toBe('outgoing'))
+    await waitFor(() => expect(result.current?.status).toBe('outgoing'))
     // Kim accepts on another device.
     act(() => push([pair('me', 'uid-kim', 'accepted')]))
-    expect(result.current).toBe('friends')
+    expect(result.current?.status).toBe('friends')
     act(() => push([pair('uid-kim', 'me')]))
-    expect(result.current).toBe('incoming')
+    expect(result.current?.status).toBe('incoming')
     act(() => push([]))
-    expect(result.current).toBe('not_friends')
+    expect(result.current?.status).toBe('not_friends')
     // Another profile never shows the last one's status.
     rerender({ name: 'ghost' })
     expect(result.current).toBeNull()
@@ -441,12 +449,12 @@ describe('reads', () => {
     setFriendshipsUser('me')
     push([pair('uid-kim', 'me')])
     h.lookupFails = true
-    const { result } = renderHook(() => useFriendshipStatus('kim'))
+    const { result } = renderHook(() => useFriendship('kim'))
     await act(async () => {})
     expect(result.current).toBeNull()
     h.lookupFails = false
     window.dispatchEvent(new Event('online'))
-    await waitFor(() => expect(result.current).toBe('incoming'))
+    await waitFor(() => expect(result.current?.status).toBe('incoming'))
   })
 
   it("another user's friend count is their profile's numFriends", async () => {
@@ -490,6 +498,36 @@ describe('reads', () => {
     ]
     const res = await getSuggestedFriends()
     expect(res?.map(p => p.username)).toEqual(['c'])
+  })
+
+  it('search finds people by the start of their username, minus yourself', async () => {
+    h.profiles = {
+      a: { username: 'alextester1', displayName: 'Alex Tester' },
+      me: { username: 'alexme2', displayName: 'Alex Me' },
+    }
+    h.pages = [
+      [
+        { id: 'alextester1', data: { uid: 'a' } },
+        { id: 'alexme2', data: { uid: 'me' } },
+        { id: 'alexgone3', data: { uid: 'no-profile' } },
+      ],
+    ]
+    const res = await searchPeople('@Alex ')
+    expect(h.queried).toEqual(['alex', 'alex\uf8ff'])
+    expect(res).toEqual([
+      { uid: 'a', username: 'alextester1', displayName: 'Alex Tester' },
+    ])
+  })
+
+  it('search with nothing a username can hold reads nothing', async () => {
+    h.pages = [[{ id: 'a', data: { uid: 'a' } }]]
+    expect(await searchPeople('!!')).toEqual([])
+    expect(h.pages).toHaveLength(1)
+  })
+
+  it("search says so when there's no signal", async () => {
+    h.offline = true
+    await expect(searchPeople('alex')).rejects.toThrow(OFFLINE_READ)
   })
 
   it('combines pairs with profiles and drops a pair with no profile', async () => {
