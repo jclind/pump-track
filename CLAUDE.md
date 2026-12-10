@@ -16,3 +16,10 @@
 - Test accounts live in `src/services/testAccounts.ts`, their workouts in `scripts/seed-emulators.mjs`.
 - Emulator tests need Java 21 or later. `npm run test:rules` checks `firestore.rules` on the Firestore emulator (tests in `tests/rules/`). `npm run test:functions` builds the functions and calls them on the Auth, Firestore, and Functions emulators (tests in `tests/functions/`). `npm run test:migration` runs the migration scripts on seeded emulator data (`tests/migration/`, then `scripts/migration/run-test.sh`). Each script starts its own emulators with `emulators:exec` and stops them when the tests end, so stop `npm run dev:emu` first, since both use the same ports. CI runs all three after the vitest suite.
 - The tests use `node:test`, not vitest. `@firebase/rules-unit-testing` stays pinned at 5.0.2, because 6.x needs `firebase` 13 and the app is on 12.
+
+## Friend emails
+
+- `onFriendshipWritten` writes `outbox/{eventId}`, and `processOutbox` (`functions/src/outbox.ts`) sends it through Gmail. The Gmail address and its app password are the Firebase secrets `SMTP_USER` and `SMTP_PASSWORD`. The repo is public, so neither goes in a commit.
+- On the emulators `processOutbox` builds the email and sends nothing.
+- Keep the `firestore-send-email` extension until the old friend model is removed. A friendship rollback brings back callables that write `mail`, which only the extension sends.
+- Deploy `processOutbox` before `onFriendshipWritten` when both are new. A new trigger can take minutes to start, and it misses docs created before that.

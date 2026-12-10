@@ -10,18 +10,12 @@ import * as logger from 'firebase-functions/logger'
 import { getFirestore, DocumentData, Firestore } from 'firebase-admin/firestore'
 import { getAuth } from 'firebase-admin/auth'
 import { buildFriendEmail, FriendEmailKind } from './email'
+import { TRIGGER_OPTS } from './options'
 
 const REQUEST_EMAIL_GAP_MS = 24 * 60 * 60 * 1000
 // Retries back off from 10 to 600 s for up to 24 h. Past 2 h the event is
 // dropped, so a bug can't retry all day and a late email still makes sense.
 export const MAX_EVENT_AGE_MS = 2 * 60 * 60 * 1000
-const OPTS = {
-  region: 'us-central1',
-  memory: '256MiB' as const,
-  cpu: 'gcf_gen1' as const,
-  maxInstances: 5,
-  retry: true,
-}
 // gRPC status codes on Firestore errors.
 const ALREADY_EXISTS = 6
 
@@ -92,7 +86,7 @@ const sendFriendshipEmail = async (
   eventId: string, before: DocumentData | undefined, after: DocumentData | undefined,
 ) => {
   // New pending request: one email per requester→recipient pair per 24 h.
-  // The stamp and the mail doc go in one transaction, so a redelivered event
+  // The stamp and the outbox doc go in one transaction, so a redelivered event
   // finds the stamp and a crash can't stamp without queuing the mail.
   if (!before && after?.status === 'pending' && !after.migrated) {
     const { requester, recipient } = after
@@ -104,16 +98,16 @@ const sendFriendshipEmail = async (
       const now = Date.now()
       if (typeof last === 'number' && now - last < REQUEST_EMAIL_GAP_MS) return
       tx.set(logRef, { sentAt: now })
-      if (mail) tx.create(db().doc(`mail/${eventId}`), mail)
+      if (mail) tx.create(db().doc(`outbox/${eventId}`), mail)
     })
   }
-  // Pending to accepted, migrated or not: tell the requester. The mail doc id
+  // Pending to accepted, migrated or not: tell the requester. The outbox doc id
   // is the event id, so a redelivered event hits ALREADY_EXISTS.
   if (before?.status === 'pending' && after?.status === 'accepted') {
     const mail = await emailFor('accepted', after.recipient, after.requester)
     if (mail) {
       try {
-        await db().doc(`mail/${eventId}`).create(mail)
+        await db().doc(`outbox/${eventId}`).create(mail)
       } catch (e) {
         if ((e as { code?: unknown })?.code !== ALREADY_EXISTS) throw e
       }
@@ -124,7 +118,7 @@ const sendFriendshipEmail = async (
 // Recount first, in its own try, so an email error can't skip it. Then the
 // email, where a permanent error is logged and dropped. A kept recount error
 // is rethrown last, so the platform retries the event. The retry finds the
-// email stamp or the mail doc and sends nothing twice.
+// email stamp or the outbox doc and sends nothing twice.
 export const handleFriendshipChange = async (
   eventId: string, before: DocumentData | undefined, after: DocumentData | undefined,
   recount: (uid: string) => Promise<void> = recountFriends,
@@ -165,14 +159,14 @@ export const recountWorkouts = async (uid: string) => {
 }
 
 export const onFriendshipWritten = onDocumentWritten(
-  { ...OPTS, document: 'friendships/{pairId}' },
+  { ...TRIGGER_OPTS, document: 'friendships/{pairId}' },
   async event => {
     if (isStaleEvent(event)) return
     await handleFriendshipChange(event.id, event.data?.before.data(), event.data?.after.data())
   })
 
 export const onWorkoutWritten = onDocumentWritten(
-  { ...OPTS, document: 'usersData/{uid}/workouts/{workoutId}' },
+  { ...TRIGGER_OPTS, document: 'usersData/{uid}/workouts/{workoutId}' },
   async event => {
     if (isStaleEvent(event)) return
     await recountWorkouts(event.params.uid)
@@ -183,14 +177,14 @@ export const onWorkoutWritten = onDocumentWritten(
 // docs in a later batch than the workout. An exercise update never changes a
 // count, so updates don't trigger. PR 15 deletes both.
 export const onExerciseCreated = onDocumentCreated(
-  { ...OPTS, document: 'usersData/{uid}/exercises/{exerciseId}' },
+  { ...TRIGGER_OPTS, document: 'usersData/{uid}/exercises/{exerciseId}' },
   async event => {
     if (isStaleEvent(event)) return
     await recountWorkouts(event.params.uid)
   })
 
 export const onExerciseDeleted = onDocumentDeleted(
-  { ...OPTS, document: 'usersData/{uid}/exercises/{exerciseId}' },
+  { ...TRIGGER_OPTS, document: 'usersData/{uid}/exercises/{exerciseId}' },
   async event => {
     if (isStaleEvent(event)) return
     await recountWorkouts(event.params.uid)

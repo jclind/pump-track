@@ -7,3 +7,4 @@ initializeApp()
 export { getFriendshipStatusFunc } from './relations'
 export * from './callables'
 export * from './triggers'
+export { processOutbox } from './outbox'

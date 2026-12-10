@@ -41,17 +41,17 @@ const GONE = 't-g'
 const pair = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`)
 const email = uid => `${uid}@example.com`
 const mails = async (pred = () => true) =>
-  (await db.collection('mail').get()).docs.map(d => d.data()).filter(pred)
+  (await db.collection('outbox').get()).docs.map(d => d.data()).filter(pred)
 const mailCount = async pred => (await mails(pred)).length
 // Matches mail to any of these uids, so other test files' mail doesn't count.
 const to = (...uids) => m => uids.includes(m.to[0]?.replace(/@example\.com$/, ''))
 const profile = async uid => (await db.doc(`userProfileData/${uid}`).get()).data()
-// Waits until mail and these tests' profiles stop changing for 1.5 s.
+// Waits until the outbox and these tests' profiles stop changing for 1.5 s.
 const settle = async () => {
   let prev = ''
   for (let i = 0; i < 80; i++) {
     const profiles = await Promise.all([...USERS, GONE].map(profile))
-    const snap = JSON.stringify([(await db.collection('mail').get()).size, profiles])
+    const snap = JSON.stringify([(await db.collection('outbox').get()).size, profiles])
     if (snap === prev) return
     prev = snap
     await sleep(1500)
@@ -92,6 +92,12 @@ test('accept: one accepted email to requester, numFriends 1 on both sides', asyn
   assert.ok(r.ok, JSON.stringify(r))
   await settle()
   assert.equal(await mailCount(m => m.to[0] === email('t-a')), 1)
+  // processOutbox picked it up. Its emulator transport sends nothing.
+  const sent = await until(async () => {
+    const [mail] = await mails(m => m.to[0] === email('t-a'))
+    return { ok: mail.delivery?.state === 'SUCCESS', delivery: mail.delivery }
+  }, 30000)
+  assert.ok(sent.ok, JSON.stringify(sent))
 })
 
 test('remove: numFriends 0 on both sides', async () => {
@@ -151,7 +157,7 @@ test('rapid accept then remove, 10 rounds: numFriends ends at 0', async () => {
   assert.equal((await profile('t-b')).numFriends ?? 0, 0)
 })
 
-test('accept with the requester deleted from Auth: both counts updated, no mail doc, no throw', async () => {
+test('accept with the requester deleted from Auth: both counts updated, no outbox doc, no throw', async () => {
   const ref = db.doc(`friendships/${pair(GONE, 't-f')}`)
   const pending = { users: [GONE, 't-f'].sort(), requester: GONE, recipient: 't-f', status: 'pending' }
   // Through the real trigger: the request email's getUser fails, nothing retries forever.
@@ -165,7 +171,7 @@ test('accept with the requester deleted from Auth: both counts updated, no mail 
   assert.ok(r.ok, JSON.stringify(r))
   // The same accept replayed directly: auth/user-not-found is logged, not thrown.
   await fns.handleFriendshipChange('gone-accept', pending, { ...pending, status: 'accepted' })
-  assert.equal((await db.doc('mail/gone-accept').get()).exists, false)
+  assert.equal((await db.doc('outbox/gone-accept').get()).exists, false)
   await settle()
   assert.equal(await mailCount(m => m.to[0] === email('t-f') || m.to[0] === email(GONE)), 0)
   assert.equal((await profile(GONE)).numFriends, 1)
@@ -178,7 +184,7 @@ test('older account with its username only in usernames: the email links to that
   await db.doc('usernames/legacyv').set({ uid: 't-v' })
   const pending = { users: ['t-v', 't-w'], requester: 't-w', recipient: 't-v', status: 'pending' }
   await fns.handleFriendshipChange('legacy-username', pending, { ...pending, status: 'accepted' }, async () => {})
-  const mail = await db.doc('mail/legacy-username').get()
+  const mail = await db.doc('outbox/legacy-username').get()
   assert.ok(mail.exists)
   assert.equal(mail.data().to[0], email('t-w'))
   assert.match(mail.data().message.html, /\/user\/legacyv"/)
@@ -197,10 +203,10 @@ test('recount error is rethrown after the email step', async () => {
   await assert.rejects(
     fns.handleFriendshipChange('recount-error', pending, { ...pending, status: 'accepted' }, failing),
     /recount failed/)
-  const mail = await db.doc('mail/recount-error').get()
+  const mail = await db.doc('outbox/recount-error').get()
   assert.ok(mail.exists, 'the accepted email was queued before the rethrow')
   assert.equal(mail.data().to[0], email('t-h'))
-  // The retry recounts and finds the mail doc, so it sends nothing twice.
+  // The retry recounts and finds the outbox doc, so it sends nothing twice.
   await fns.handleFriendshipChange('recount-error', pending, { ...pending, status: 'accepted' })
   assert.equal(await mailCount(m => m.to[0] === email('t-h')), 1)
   assert.equal((await profile('t-h')).numFriends, 1)
