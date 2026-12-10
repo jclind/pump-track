@@ -1,35 +1,20 @@
-import React, { useEffect, useState } from 'react'
+import React from 'react'
 import './OutgoingRequests.scss'
-import { CombinedFriendsData } from '../../../types'
 import UserCard from '../UserCard/UserCard'
-import { getOutgoingFriendRequests } from '../../../services/friends'
+import { useFriendList } from '../../../services/friends'
 import NoDataAnimation from '../../NoDataAnimation/NoDataAnimation'
 
 const OutgoingRequests = () => {
-  const [outgoingList, setOutgoingList] = useState<
-    CombinedFriendsData[] | null
-  >(null)
-  const [loading, setLoading] = useState(true)
-  const [isData, setIsData] = useState(true)
-
-  const handleGetOutgoingFriendRequests = async () => {
-    setLoading(true)
-    const res = await getOutgoingFriendRequests()
-    if (res) {
-      setOutgoingList(res)
-    } else {
-      setIsData(false)
-    }
-    setLoading(false)
-  }
-
-  useEffect(() => {
-    handleGetOutgoingFriendRequests()
-  }, [])
+  const { list: outgoingList, loading, error } = useFriendList('outgoing')
   return (
     <div className='outgoing-requests-page'>
       <div className='friends-list'>
-        {!isData ? (
+        {error && !outgoingList ? (
+          <div className='friends-no-data'>
+            <div className='no-data-title'>Couldn't load requests</div>
+            <p>{error}</p>
+          </div>
+        ) : !loading && outgoingList && outgoingList.length <= 0 ? (
           <div className='friends-no-data'>
             <NoDataAnimation />
 
