@@ -6,6 +6,7 @@
   justify-content: center;
   gap: 2rem;
   width: 100%;
+  max-width: $max-width;
   .friend-action {
     display: flex;
     justify-content: center;
