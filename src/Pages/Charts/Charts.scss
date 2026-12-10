@@ -23,7 +23,7 @@
   }
   .chart-container {
     width: 90%;
-    max-width: 500px;
+    max-width: $max-width;
     height: 200px;
   }
 }

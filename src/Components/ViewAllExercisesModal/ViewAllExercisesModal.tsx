@@ -24,7 +24,8 @@ const customStyles = {
     transform: 'translate(-50%, -50%)',
     background: '#09090b',
     borderRadius: '5px',
-    maxWidth: '80%',
+    // Otherwise a long comment stretches it across a wide screen.
+    maxWidth: 'min(80%, 450px)',
     maxHeight: '80%',
   },
   overlay: {

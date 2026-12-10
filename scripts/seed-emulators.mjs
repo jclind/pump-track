@@ -40,6 +40,15 @@ const WORKOUTS = {
     { name: 'push', daysAgo: 7, lines: ['Bench 145 8,8,6', 'Overhead press 90 8,6,6'] },
     { name: 'legs', daysAgo: 3, lines: ['Squat 195 5,5,5', 'Leg press 290 10,10'] },
     { name: 'push', daysAgo: 1, lines: ['Bench 150 6,6,6', 'Overhead press 90 8,8,7'] },
+    // Long enough to overflow whatever doesn't wrap or cut it off.
+    {
+      name: 'upper body strength and conditioning with accessories',
+      daysAgo: 0.5,
+      lines: [
+        'Bench 155 6,6,6,5,5 / 135 8,8,8 / 115 12,12,10 (felt heavy on the last set, keep the elbows tucked and pause for longer at the bottom next time)',
+        'Single arm cable lateral raise with a slow three second negative 15 12,12,10,10 / 10 15,15',
+      ],
+    },
   ],
   'test-blair': [{ name: 'pull', daysAgo: 2, lines: ['Deadlift 225 5,5,5', 'Row 115 10,10,10'] }],
 }
