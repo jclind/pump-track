@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import './Account.scss'
 import UserDetails from '../../Components/UserDetails/UserDetails'
 import { useParams } from 'react-router-dom'
-import { getUserData, getUsername } from '../../services/auth'
+import { getUserData, getUsername, watchOwnProfile } from '../../services/auth'
 import { FriendsStatusType, UserProfileDataType } from '../../types'
 import FriendsList from '../../Components/FriendsList/FriendsList'
 import {
@@ -16,6 +16,7 @@ import NotFound from '../../Components/NotFound/NotFound'
 
 const AccountPage = () => {
   const [userData, setUserData] = useState<UserProfileDataType | null>(null)
+  const [ownProfile, setOwnProfile] = useState<UserProfileDataType | null>(null)
   const [numFriends, setNumFriends] = useState<number | null>(null)
   const [currUserIsAuthor, setCurrUserIsAuthor] = useState<boolean | null>(null)
   const [friendshipStatus, setFriendshipStatus] =
@@ -60,6 +61,13 @@ const AccountPage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [username, userData])
 
+  // Your own profile stays live, so the workout count catches up with a save
+  // while the page is open.
+  useEffect(() => {
+    if (!currUserIsAuthor) return
+    return watchOwnProfile(setOwnProfile)
+  }, [currUserIsAuthor])
+
   // Live, so the button follows what the other person does. The button also
   // sets the status itself on a click, ahead of the write.
   const liveStatus = useFriendshipStatus(
@@ -86,7 +94,7 @@ const AccountPage = () => {
   return (
     <div className='account-page'>
       <UserDetails
-        userData={userData}
+        userData={ownProfile ?? userData}
         loading={userDetailsLoading}
         numFriends={
           currUserIsAuthor && friendships.ready
