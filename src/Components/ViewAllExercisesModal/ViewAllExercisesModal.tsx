@@ -117,9 +117,9 @@ const ViewAllExercisesModal = ({
                   </span>
                   {comment && (
                     <span className='comment'>
-                      <span className='dark-text'>(</span>
+                      <span className='paren'>(</span>
                       <span className='inner'>{comment}</span>
-                      <span className='dark-text'>)</span>
+                      <span className='paren'>)</span>
                     </span>
                   )}
                 </div>
