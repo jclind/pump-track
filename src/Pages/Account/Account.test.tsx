@@ -35,6 +35,7 @@ vi.mock('../../services/friends', async () => {
   return {
     getNumberOfFriends: vi.fn(async () => 0),
     acceptFriendRequestFrom: vi.fn(),
+    cancelFriendRequest: vi.fn(),
     deleteFriendship: vi.fn(),
     sendFriendRequestTo: vi.fn(),
     useFriendships: () => ({ ready: true, loaded: true, friends: [], incoming: h.incoming }),

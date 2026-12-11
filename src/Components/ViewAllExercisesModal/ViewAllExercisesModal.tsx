@@ -92,15 +92,22 @@ const ViewAllExercisesModal = ({
   }
 
   return (
-    <Modal isOpen={isOpen} onRequestClose={closeModal} style={customStyles}>
+    <Modal
+      isOpen={isOpen}
+      onRequestClose={closeModal}
+      style={customStyles}
+      contentLabel={`Previous ${exerciseName} data`}
+    >
       <div className='view-all-exercises-content'>
         <h3>Previous {exerciseName} Data</h3>
         <ExercisePR exerciseName={exerciseName} />
         <div className='data'>
           {data.map(exercise => {
             const date = exercise.workoutDate
-            const comment =
-              exercise.weights[exercise.weights.length - 1].comment
+            // Shown in parentheses, so drop any that were typed.
+            const comment = exercise.weights[
+              exercise.weights.length - 1
+            ].comment.replace(/^\(([^()]*)\)$/, '$1')
             return (
               <div key={exercise.id} className='single-exercise'>
                 <h4>{getDataFromExercise(exercise)}</h4>
@@ -110,9 +117,9 @@ const ViewAllExercisesModal = ({
                   </span>
                   {comment && (
                     <span className='comment'>
-                      <span className='dark-text'>(</span>
+                      <span className='paren'>(</span>
                       <span className='inner'>{comment}</span>
-                      <span className='dark-text'>)</span>
+                      <span className='paren'>)</span>
                     </span>
                   )}
                 </div>

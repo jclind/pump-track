@@ -86,7 +86,7 @@ Each step is its own command, in this order. Friend writes stop first, the data 
    npm ci --prefix /tmp/pump-rollback/functions
    (cd /tmp/pump-rollback && "$OLDPWD/node_modules/.bin/firebase" deploy --only functions:addFriend,functions:acceptFriendRequest,functions:removeFriend,functions:removeIncomingRequest,functions:removeOutgoingRequest,functions:getFriendshipStatus,functions:getSuggestedFriends,functions:getUsersFriendData,functions:setUsername,functions:updateActivity,functions:updateTotalWorkoutsAndExercises --project $PROJECT)
    ```
-9. Old client back: in Netlify, publish the last `prod` deploy from before the cutover (1.9.5, `0741cf5`), or revert the promotion PR. Not `fb37c01`: that commit is right for the functions in step 8, but its client is older.
+9. Old client back: in Netlify, publish the last `prod` deploy from before the cutover (1.9.5, `0741cf5`), or revert the promotion PR. Not `fb37c01`: that commit is right for the functions in step 8, but its client is older. The freeze rules let only the owner read `friends`, so 1.9.5 shows an error in place of the friend count on someone else's profile.
 10. Totals: wait 2 minutes, then `node scripts/migration/migrate.mjs --prod --recount-profiles --totals-only --backup "$BACKUP"` (take a new backup first if it's over 6 hours old). Run it again a day later.
 11. The freeze rules stay until the next cutover's step 7. Deploy `fb37c01`'s rules with `--only firestore:rules` only if a rules bug caused the rollback.
 12. `friendships` docs stay in place, unused. The next `--apply` sees `lastRun: 'reverse'` and rebuilds every pair from the old model.

@@ -3,6 +3,7 @@ import './FriendButton.scss'
 import FriendMenu from '../FriendMenu/FriendMenu'
 import {
   acceptFriendRequestFrom,
+  cancelFriendRequest,
   deleteFriendship,
   sendFriendRequestTo,
 } from '../../../services/friends'
@@ -39,7 +40,7 @@ export const CancelButton = ({ uid, name }: ButtonProps) => (
     type='button'
     className='friend-btn quiet'
     aria-label={`Cancel request to ${name}`}
-    onClick={() => friendTap(() => deleteFriendship(uid))}
+    onClick={() => friendTap(() => cancelFriendRequest(uid))}
   >
     Cancel
   </button>
