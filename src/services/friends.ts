@@ -19,16 +19,18 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   startAfter,
   updateDoc,
+  waitForPendingWrites,
   where,
 } from 'firebase/firestore'
 import { onAuthStateChanged } from 'firebase/auth'
 import { getUIDFromUsername } from './auth'
 import { auth, db } from './firestore'
-import { SyncWrite, saveWrites } from './sync'
+import { SyncWrite, isOffline, saveWrites } from './sync'
 import { usernameBase } from '../util/username'
 import {
   CombinedFriendsData,
@@ -40,6 +42,7 @@ const NOT_SIGNED_IN = 'You need to be signed in to do that.'
 const USER_NOT_FOUND = "Couldn't find that user."
 export const FRIEND_CHANGED = 'That request changed on another device.'
 export const OFFLINE = "You're offline. This will save when you're back."
+export const OFFLINE_CANCEL = "You're offline. Try again when you're back."
 export const OFFLINE_READ = "You're offline, so this didn't load."
 export const SAVE_FAILED = "Couldn't save that change. Try again later."
 
@@ -402,7 +405,38 @@ export const acceptFriendRequestFrom = async (friendUID: string) => {
   })
 }
 
-// Cancel, decline, and remove are all one delete. The rules refuse a delete
+// Cancels a request you sent. A plain delete can't tell a request from a
+// friend, and one made offline could land hours after they accepted, so this
+// asks the server first and needs a signal.
+export const cancelFriendRequest = async (friendUID: string) => {
+  const uid = requireUid()
+  if (isOffline()) throw new Error(OFFLINE_CANCEL)
+  const ref = doc(db, 'friendships', pairOf(uid, friendUID))
+  await write(
+    'Cancel',
+    {
+      start: async () => {
+        // The request itself may still be on its way.
+        await waitForPendingWrites(db)
+        await runTransaction(db, async tx => {
+          const pair = (await tx.get(ref)).data()
+          if (!pair) return
+          if (pair.status !== 'pending' || pair.requester !== uid) {
+            throw new Error(FRIEND_CHANGED)
+          }
+          tx.delete(ref)
+        })
+      },
+    },
+    undefined,
+    error =>
+      errorCode(error) === 'unavailable'
+        ? OFFLINE_CANCEL
+        : friendErrorMessage(error)
+  )
+}
+
+// Decline and remove are both one delete. The rules refuse a delete
 // of a pair that's already gone (a double click, or another tab). The local
 // cache drops the pair before the refusal comes back, so the listener can't
 // tell a gone pair from a refused one. Ask the server instead: the refusal

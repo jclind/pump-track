@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import './FriendMenu.scss'
 import { AiOutlineEllipsis } from 'react-icons/ai'
-import { deleteFriendship } from '../../../services/friends'
+import { cancelFriendRequest, deleteFriendship } from '../../../services/friends'
 import { friendTap, justTapped, markTap } from '../../../util/friendTap'
 
 // Room the menu needs below its button: two 44px items, plus the edges.
@@ -74,7 +74,9 @@ const FriendMenu = ({ uid, name, status, trigger }: FriendMenuProps) => {
   const end = () => {
     if (justTapped()) return
     setOpen(false)
-    friendTap(() => deleteFriendship(uid))
+    friendTap(() =>
+      status === 'outgoing' ? cancelFriendRequest(uid) : deleteFriendship(uid)
+    )
   }
 
   return (

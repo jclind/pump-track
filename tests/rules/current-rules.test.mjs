@@ -92,10 +92,11 @@ for (const sub of ['incomingFriendRequests', 'outgoingFriendRequests']) {
     await assertFails(setDoc(doc(db(B), 'userProfileData', A, sub, B), { uid: B }))
   })
 }
-test('friends: any signed-in user reads', async () => {
+test('friends: owner-only read', async () => {
   await admin(f => setDoc(doc(f, 'userProfileData', A, 'friends', B), { uid: B }))
   await assertSucceeds(getDocs(collection(db(A), 'userProfileData', A, 'friends')))
-  await assertSucceeds(getDocs(collection(db(C), 'userProfileData', A, 'friends')))
+  await assertFails(getDocs(collection(db(C), 'userProfileData', A, 'friends')))
+  await assertFails(getDoc(doc(db(B), 'userProfileData', A, 'friends', B)))
 })
 test('friends: signed-out read refused', () =>
   assertFails(getDocs(collection(anon(), 'userProfileData', A, 'friends'))))

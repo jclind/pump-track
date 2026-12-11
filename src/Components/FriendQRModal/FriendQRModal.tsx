@@ -41,7 +41,12 @@ const FriendQRModal = ({
 
   const url = `${window.location.origin}/user/${username}`
   return (
-    <Modal isOpen={isOpen} onRequestClose={closeModal} style={customStyles}>
+    <Modal
+      isOpen={isOpen}
+      onRequestClose={closeModal}
+      style={customStyles}
+      contentLabel={`QR code for ${name}`}
+    >
       <div className='friend-qr-modal'>
         <div className='user-data'>
           <div className='name'>{name}</div>

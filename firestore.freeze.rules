@@ -42,7 +42,7 @@ service cloud.firestore {
         allow read: if request.auth.uid == userID;
       }
       match /friends/{friendUID} {
-        allow read: if signedIn();
+        allow read: if request.auth.uid == userID;
       }
     }
 

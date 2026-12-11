@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
   lookupFails: false,
   pages: [] as { id: string; data: Record<string, unknown> }[][],
   serverPairs: new Set<string>(),
+  serverPair: undefined as undefined | Record<string, unknown>,
   offline: false,
   queried: [] as string[],
 }))
@@ -76,6 +77,18 @@ vi.mock('firebase/firestore', () => {
       fail('update')
       h.writes.push({ op: 'update', path: ref.path, data })
     },
+    waitForPendingWrites: async () => {},
+    runTransaction: async (
+      _db: unknown,
+      run: (tx: unknown) => Promise<void>
+    ) => {
+      fail('transaction')
+      await run({
+        get: async () => ({ data: () => h.serverPair }),
+        delete: (ref: { path: string }) =>
+          h.writes.push({ op: 'delete', path: ref.path }),
+      })
+    },
     deleteDoc: async (ref: { path: string }) => {
       fail('delete')
       h.writes.push({ op: 'delete', path: ref.path })
@@ -117,9 +130,11 @@ vi.mock('firebase/firestore', () => {
 import {
   FRIEND_CHANGED,
   OFFLINE,
+  OFFLINE_CANCEL,
   OFFLINE_READ,
   SAVE_FAILED,
   acceptFriendRequestFrom,
+  cancelFriendRequest,
   combineWithProfiles,
   deleteFriendship,
   getFriendshipsState,
@@ -217,7 +232,7 @@ describe('writes', () => {
     expect(h.writes[0].data?.status).toBe('accepted')
   })
 
-  it('cancel, decline, and remove all delete the pair doc', async () => {
+  it('decline and remove both delete the pair doc', async () => {
     await deleteFriendship('uid-sam')
     expect(h.writes.map(w => `${w.op} ${w.path}`)).toEqual([
       `delete friendships/${pairOf('me', 'uid-sam')}`,
@@ -248,6 +263,41 @@ describe('writes', () => {
   it('maps unavailable to the offline message', async () => {
     h.failNext = { op: 'set', error: coded('unavailable') }
     await expect(sendFriendRequestTo('uid-sam')).rejects.toThrow(OFFLINE)
+  })
+})
+
+describe('cancelling a request', () => {
+  const path = `friendships/${pairOf('me', 'uid-sam')}`
+
+  it('deletes one still pending', async () => {
+    h.serverPair = { status: 'pending', requester: 'me' }
+    await cancelFriendRequest('uid-sam')
+    expect(h.writes).toEqual([{ op: 'delete', path }])
+  })
+
+  it.each([
+    ['they accepted', { status: 'accepted', requester: 'me' }],
+    ['it became their request to you', { status: 'pending', requester: 'uid-sam' }],
+  ])('deletes nothing once %s', async (_, pair) => {
+    h.serverPair = pair
+    await expect(cancelFriendRequest('uid-sam')).rejects.toThrow(FRIEND_CHANGED)
+    expect(h.writes).toEqual([])
+  })
+
+  it('counts as done when the request is already gone', async () => {
+    h.serverPair = undefined
+    await cancelFriendRequest('uid-sam')
+    expect(h.writes).toEqual([])
+  })
+
+  it('needs a signal', async () => {
+    h.serverPair = { status: 'pending', requester: 'me' }
+    h.failNext = { op: 'transaction', error: coded('unavailable') }
+    await expect(cancelFriendRequest('uid-sam')).rejects.toThrow(OFFLINE_CANCEL)
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    await expect(cancelFriendRequest('uid-sam')).rejects.toThrow(OFFLINE_CANCEL)
+    vi.restoreAllMocks()
+    expect(h.writes).toEqual([])
   })
 })
 
