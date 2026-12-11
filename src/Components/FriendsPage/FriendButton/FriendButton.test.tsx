@@ -5,6 +5,7 @@ import toast from 'react-hot-toast'
 import FriendButton from './FriendButton'
 import {
   acceptFriendRequestFrom,
+  cancelFriendRequest,
   deleteFriendship,
   sendFriendRequestTo,
 } from '../../../services/friends'
@@ -13,6 +14,7 @@ import { FriendsStatusType } from '../../../types'
 
 vi.mock('../../../services/friends', () => ({
   acceptFriendRequestFrom: vi.fn(async () => {}),
+  cancelFriendRequest: vi.fn(async () => {}),
   deleteFriendship: vi.fn(async () => {}),
   sendFriendRequestTo: vi.fn(async () => {}),
 }))
@@ -68,9 +70,10 @@ describe('FriendButton', () => {
   it('cancels a request from its menu, not on the first tap', () => {
     render(button('outgoing'))
     tap('Requested')
-    expect(deleteFriendship).not.toHaveBeenCalled()
+    expect(cancelFriendRequest).not.toHaveBeenCalled()
     tap('Cancel request')
-    expect(deleteFriendship).toHaveBeenCalledWith('uid-sam')
+    expect(cancelFriendRequest).toHaveBeenCalledWith('uid-sam')
+    expect(deleteFriendship).not.toHaveBeenCalled()
     expect(screen.queryByText('Cancel request')).toBeNull()
   })
 

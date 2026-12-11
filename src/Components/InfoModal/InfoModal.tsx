@@ -44,7 +44,7 @@ const InfoModal = () => {
         // onAfterOpen={afterOpenModal}
         onRequestClose={closeModal}
         style={customStyles}
-        // contentLabel='Example Modal'
+        contentLabel='How to enter exercises'
       >
         <div className='content'>
           <h3>Inputting Exercise Data</h3>

@@ -117,7 +117,7 @@ const Footer = ({ setWorkoutList }: FooterProps) => {
         // onAfterOpen={afterOpenModal}
         onRequestClose={closeModal}
         style={customStyles}
-        // contentLabel='Example Modal'
+        contentLabel='Import your workout data'
       >
         <div className='import-modal-content'>
           <h3>Import Your Workout Data</h3>

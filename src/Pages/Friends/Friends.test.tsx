@@ -8,6 +8,7 @@ import RequestsTab from '../../Components/FriendsPage/RequestsTab/RequestsTab'
 import FindTab from '../../Components/FriendsPage/FindTab/FindTab'
 import {
   acceptFriendRequestFrom,
+  cancelFriendRequest,
   deleteFriendship,
   getSuggestedFriends,
   searchPeople,
@@ -72,6 +73,7 @@ vi.mock('../../services/friends', () => ({
   getSuggestedFriends: vi.fn(),
   searchPeople: vi.fn(),
   acceptFriendRequestFrom: vi.fn(async () => {}),
+  cancelFriendRequest: vi.fn(async () => {}),
   deleteFriendship: vi.fn(async () => {}),
   sendFriendRequestTo: vi.fn(async () => {}),
 }))
@@ -198,7 +200,7 @@ describe('Requests tab', () => {
     await open(requests)
     expect(screen.getByText('Sent')).toBeTruthy()
     fireEvent.click(screen.getByText('Cancel'))
-    expect(deleteFriendship).toHaveBeenCalledWith('uid-sam')
+    expect(cancelFriendRequest).toHaveBeenCalledWith('uid-sam')
   })
 
   it('shows placeholders, not "No requests", while loading', async () => {
