@@ -9,7 +9,7 @@
 // workouts, and the rest of each profile are never touched.
 //
 // Emulator by default. --prod targets the real project (see lib.mjs), and a
-// --prod --apply needs a fresh backup that holds every doc it deletes.
+// --prod --apply needs a fresh backup that holds every doc it changes.
 import { init, flag, option, die, isProd, FieldValue, pairId, hash, OLD, readBackup } from './lib.mjs'
 
 const apply = flag('--apply')
@@ -54,8 +54,9 @@ if (!apply) process.exit(0)
 
 if (isProd) {
   const saved = new Set(Object.values(readBackup(option('--backup')).docs).flat().map(d => d.path))
-  const missing = [...old.map(r => r.ref), ...markers].filter(ref => !saved.has(ref.path))
-  if (missing.length) die(`${missing.length} docs to delete aren't in the backup. Take a new one. Nothing deleted.`, 1)
+  const touched = [...old.map(r => r.ref), ...lastActive.map(p => p.ref), ...markers, ...(state.exists ? [state.ref] : [])]
+  const missing = touched.filter(ref => !saved.has(ref.path))
+  if (missing.length) die(`${missing.length} docs to change aren't in the backup. Take a new one. Nothing deleted.`, 1)
 }
 
 // Old docs first, markers after them, so a run that stops can be run again.

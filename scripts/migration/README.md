@@ -80,6 +80,8 @@ Removing the old friend model (plan row 15) ends the rollback. The freeze rules,
 
 Each step is its own command. `BACKUP` is a new folder outside the repo.
 
+Steps 4 to 9 need `npx firebase login` and `gcloud auth application-default login`. To go back to the earlier client after step 2, deploy `firestore.rules` from `92a0289` first, then roll back Netlify: that client can't sign anyone up under the new rules. A tab left open from before step 1 has to be refreshed before someone signs up in it.
+
 1. Merge to `main`, then the promotion PR into `prod`. Wait until Netlify has published it. The client before this one writes `lastActive` at sign-up, and step 2's rules refuse that, so the client goes first.
 2. Compare the live ruleset with `git show 92a0289:firestore.rules`. If they match, `npx firebase deploy --only firestore:rules --project $PROJECT`.
 3. `npx firebase functions:delete addFriend acceptFriendRequest removeFriend removeIncomingRequest removeOutgoingRequest getFriendshipStatus getSuggestedFriends getUsersFriendData setUsername updateActivity updateTotalWorkoutsAndExercises onExerciseCreated onExerciseDeleted --region us-central1 --project $PROJECT`. `onWorkoutWritten`, `onFriendshipWritten`, and `processOutbox` stay.
