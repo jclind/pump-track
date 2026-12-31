@@ -155,15 +155,27 @@ const WorkoutList = ({
   const titleRef = useRef<HTMLHeadingElement>(null)
   const scrollParentRef = useRef<HTMLDivElement>(null)
 
+  // Counts the title reads, so an older reply can't replace a newer one.
+  const titlesRead = useRef(0)
+  const refreshTitles = () => {
+    const read = ++titlesRead.current
+    return getUniqueTitles('workoutTitles').then(res => {
+      if (res && read === titlesRead.current) setWorkoutTitles(res)
+    })
+  }
+
   useEffect(() => {
     setLoading(true)
-    getUniqueTitles('workoutTitles')
-      .then(res => {
-        if (res) setWorkoutTitles(res)
-      })
-      .finally(() => getNextWorkouts(null))
+    getNextWorkouts(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // The form and the import add workouts from outside, after they save, and a
+  // delete drops one. All of them change the length. A rename doesn't, so
+  // handleUpdateTitle refreshes the titles itself.
+  useEffect(() => {
+    refreshTitles()
+  }, [workoutList.length])
 
   useEffect(() => {
     if (nameFilter !== null) {
@@ -233,6 +245,14 @@ const WorkoutList = ({
 
   if (workoutList.length <= 0 && !nameFilter) return null
 
+  // The active title keeps its button even when it falls out of the top 3,
+  // because that button is how the filter gets turned off.
+  const topTitles = workoutTitles.slice(0, 3)
+  const shownTitles =
+    nameFilter && !topTitles.includes(nameFilter)
+      ? [...topTitles.slice(0, 2), nameFilter]
+      : topTitles
+
   return (
     <div className='workout-list-container' ref={scrollParentRef}>
       <button
@@ -251,7 +271,7 @@ const WorkoutList = ({
         </h5>
 
         <div className='workout-titles-list'>
-          {workoutTitles.slice(0, 3).map(title => {
+          {shownTitles.map(title => {
             return (
               <button
                 key={title}
@@ -303,13 +323,16 @@ const WorkoutList = ({
             if (!name || workout.name === name) return
             const previousName = workout.name
             replaceWorkout(workout.id, w => ({ ...w, name }))
-            updateWorkout(workout, { name }).catch((error: unknown) => {
-              console.log(error)
-              replaceWorkout(workout.id, w => ({ ...w, name: previousName }))
-              toast.error(`Title not saved: ${errorMessage(error)}`, {
-                position: 'bottom-center',
-              })
-            })
+            updateWorkout(workout, { name }).then(
+              refreshTitles,
+              (error: unknown) => {
+                console.log(error)
+                replaceWorkout(workout.id, w => ({ ...w, name: previousName }))
+                toast.error(`Title not saved: ${errorMessage(error)}`, {
+                  position: 'bottom-center',
+                })
+              }
+            )
           }
           const date = workout.date
 

@@ -1,6 +1,6 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import WorkoutList from './WorkoutList'
 import { WorkoutDataType } from '../../types'
 import { parseExercise } from '../../util/parseExercise'
@@ -36,8 +36,13 @@ const pushDay = (): WorkoutDataType => ({
   ],
 })
 
+// Set by Harness, so a test can add a workout the way the form does.
+let setList: React.Dispatch<React.SetStateAction<WorkoutDataType[]>>
 const Harness = () => {
   const [workoutList, setWorkoutList] = useState<WorkoutDataType[]>([])
+  useEffect(() => {
+    setList = setWorkoutList
+  }, [])
   const [loading, setLoading] = useState(false)
   return (
     <WorkoutList
@@ -208,5 +213,87 @@ describe('WorkoutList not in history', () => {
     field('100 5')
     expect(screen.getAllByText('not in history')).toHaveLength(1)
     expect(screen.getAllByLabelText('Exercise')).toHaveLength(2)
+  })
+})
+
+// GitHub issue 22: the titles were read once, when the page opened.
+describe('WorkoutList title filters', () => {
+  const chips = () =>
+    [...document.querySelectorAll('.workout-titles-list button')].map(
+      el => el.textContent
+    )
+
+  it("shows a new user's first title after they add a workout", async () => {
+    mocks.getUniqueTitles.mockResolvedValue([])
+    mocks.getWorkouts.mockResolvedValue({ data: [], lastDoc: null, totalResults: 0 })
+    render(<Harness />)
+    await waitFor(() => expect(mocks.getWorkouts).toHaveBeenCalled())
+
+    mocks.getUniqueTitles.mockResolvedValue(['push'])
+    act(() => setList(prev => [pushDay(), ...prev]))
+    await waitFor(() => expect(chips()).toEqual(['push']))
+  })
+
+  it('shows the new title after a rename is saved', async () => {
+    let save = () => {}
+    mocks.updateWorkout.mockReturnValue(
+      new Promise<void>(resolve => {
+        save = resolve
+      })
+    )
+    render(<Harness />)
+    await waitFor(() => expect(chips()).toEqual(['push']))
+
+    const title = field('push')
+    fireEvent.focus(title)
+    fireEvent.change(title, { target: { value: 'chest' } })
+    fireEvent.blur(title)
+    mocks.getUniqueTitles.mockResolvedValue(['chest'])
+    await act(async () => save())
+    await waitFor(() => expect(chips()).toEqual(['chest']))
+  })
+
+  it('drops a title when its last workout is gone', async () => {
+    mocks.getUniqueTitles.mockResolvedValue(['push', 'legs'])
+    mocks.getWorkouts.mockResolvedValue({
+      data: [pushDay(), { ...pushDay(), id: 'w2', name: 'legs' }],
+      lastDoc: null,
+      totalResults: 2,
+    })
+    render(<Harness />)
+    await waitFor(() => expect(chips()).toEqual(['push', 'legs']))
+
+    mocks.getUniqueTitles.mockResolvedValue(['push'])
+    act(() => setList(prev => prev.filter(w => w.id !== 'w2')))
+    await waitFor(() => expect(chips()).toEqual(['push']))
+  })
+
+  it('keeps the active title on screen, so the filter can be turned off', async () => {
+    mocks.getUniqueTitles.mockResolvedValue(['push', 'legs', 'pull'])
+    render(<Harness />)
+    await waitFor(() => expect(chips()).toEqual(['push', 'legs', 'pull']))
+    fireEvent.click(screen.getByRole('button', { name: 'pull' }))
+
+    mocks.getUniqueTitles.mockResolvedValue(['push', 'legs', 'core', 'pull'])
+    act(() => setList(prev => [{ ...pushDay(), id: 'w3', name: 'core' }, ...prev]))
+    await waitFor(() => expect(chips()).toEqual(['push', 'legs', 'pull']))
+    expect(screen.getByRole('button', { name: 'pull' }).className).toContain('active')
+  })
+
+  it('ignores an older reply that arrives last', async () => {
+    render(<Harness />)
+    await waitFor(() => expect(chips()).toEqual(['push']))
+    const replies: ((titles: string[]) => void)[] = []
+    mocks.getUniqueTitles.mockImplementation(
+      () => new Promise(resolve => replies.push(resolve))
+    )
+    act(() => setList(prev => [{ ...pushDay(), id: 'w4' }, ...prev]))
+    act(() => setList(prev => [{ ...pushDay(), id: 'w5' }, ...prev]))
+    expect(replies).toHaveLength(2)
+    await act(async () => {
+      replies[1](['push', 'new'])
+      replies[0](['push', 'old'])
+    })
+    expect(chips()).toEqual(['push', 'new'])
   })
 })
