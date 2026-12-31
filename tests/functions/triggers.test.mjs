@@ -35,7 +35,7 @@ const until = async (fn, ms = 120000) => {
 }
 // Every uid starts with t- so other test files' docs don't affect settle().
 const USERS = ['t-a', 't-b', 't-c', 't-d', 't-e', 't-f', 't-h', 't-i', 't-s', 't-t',
-  't-v', 't-w', 't-x', 't-y', 't-z']
+  't-v', 't-w', 't-z']
 // Has a profile but no Auth user, like a user deleted from Auth.
 const GONE = 't-g'
 const pair = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`)
@@ -64,7 +64,7 @@ before(async () => {
   }
   for (const u of [...USERS, GONE]) {
     await db.doc(`userProfileData/${u}`).set({ createdAt: 1, displayName: u, photoUrl: '',
-      username: `${u}name`, totalWorkouts: 0, totalExercises: 0, lastActive: 1 })
+      username: `${u}name`, totalWorkouts: 0, totalExercises: 0 })
   }
 })
 
@@ -224,14 +224,13 @@ test('event older than 2 h dropped with a log line', async () => {
   const old = new Date(Date.now() - 2 * 60 * 60 * 1000 - 60000).toISOString()
   try {
     await fns.onWorkoutWritten.run({ id: 'stale-1', time: old, params: { uid: 't-s', workoutId: 'w' } })
-    await fns.onExerciseCreated.run({ id: 'stale-2', time: old, params: { uid: 't-s', exerciseId: 'e' } })
-    await fns.onFriendshipWritten.run({ id: 'stale-3', time: old, params: { pairId: 'x' } })
+    await fns.onFriendshipWritten.run({ id: 'stale-2', time: old, params: { pairId: 'x' } })
   } finally {
     process.stderr.write = write
   }
   assert.deepEqual([(await profile('t-s')).totalWorkouts, (await profile('t-s')).totalExercises], [99, 99])
   const logged = lines.filter(l => l.includes('dropped stale event')).map(l => JSON.parse(l))
-  assert.deepEqual(logged.map(l => l.id), ['stale-1', 'stale-2', 'stale-3'])
+  assert.deepEqual(logged.map(l => l.id), ['stale-1', 'stale-2'])
   assert.equal(logged[0].severity, 'ERROR')
   assert.ok(logged[0].ageMs > 2 * 60 * 60 * 1000)
   // A fresh event through the same handler does the recount.
@@ -259,33 +258,24 @@ test('event with a missing or unparseable time is dropped as stale with a log li
   assert.equal(logged[0].severity, 'ERROR')
 })
 
-// Same shape as tracker.ts importWorkouts + commitInChunks: workout doc, then
-// its exercise docs, 450 writes per batch, batches committed in order.
-const importLike = async (uid, nWorkouts, perWorkout, pauseMs = 0, splitOnWorkout = false) => {
-  const writes = []
+// Same shape as tracker.ts importWorkouts: a workout doc with its exercise
+// docs, at most 450 writes per batch, never a workout split across batches.
+const importLike = async (uid, nWorkouts, perWorkout, pauseMs = 0) => {
+  const chunks = [[]]
   for (let w = 0; w < nWorkouts; w++) {
     const id = `${uid}-w${w}`
-    writes.push([db.doc(`usersData/${uid}/workouts/${id}`), { id, name: 'push', date: w, exercises: [] }])
+    if (chunks.at(-1).length + 1 + perWorkout > 450) chunks.push([])
+    chunks.at(-1).push([db.doc(`usersData/${uid}/workouts/${id}`), { id, name: 'push', date: w, exercises: [] }])
     for (let e = 0; e < perWorkout; e++) {
-      writes.push([db.doc(`usersData/${uid}/exercises/${id}-e${e}`), { name: 'bench', workoutID: id, workoutDate: w, index: e }])
+      chunks.at(-1).push([db.doc(`usersData/${uid}/exercises/${id}-e${e}`), { name: 'bench', workoutID: id, workoutDate: w, index: e }])
     }
   }
-  // splitOnWorkout: the fix, never split a workout from its exercises.
-  const chunks = []
-  let cur = []
-  for (const w of writes) {
-    const isWorkout = w[0].path.includes('/workouts/')
-    if (cur.length >= 450 || (splitOnWorkout && isWorkout && cur.length + 1 + perWorkout > 450)) { chunks.push(cur); cur = [] }
-    cur.push(w)
-  }
-  if (cur.length) chunks.push(cur)
   for (const [i, c] of chunks.entries()) {
     if (i > 0 && pauseMs) await sleep(pauseMs)
     const b = db.batch()
     c.forEach(([r, d]) => b.set(r, d))
     await b.commit()
   }
-  return writes.length
 }
 const totals = async uid => { const d = await profile(uid); return [d.totalWorkouts, d.totalExercises] }
 // Waits for the expected totals, then for the triggers to go quiet, and
@@ -295,45 +285,18 @@ const settledTotals = async (uid, expected) => {
   await settle()
   return totals(uid)
 }
-const exerciseCount = async uid => (await db.collection(`usersData/${uid}/exercises`).count().get()).data().count
 
 test('import of 50 workouts x 10 exercises (550 writes, 2 chunks) settles exact', async () => {
   await importLike('t-w', 50, 10)
   assert.deepEqual(await settledTotals('t-w', [50, 500]), [50, 500])
 })
 
-test('import of 41 x 10 (451 writes: last chunk holds one exercise doc only)', async () => {
-  await importLike('t-x', 41, 10)
-  assert.deepEqual(await settledTotals('t-x', [41, 410]), [41, 410])
-})
-
-// Old tabs' updateExercise: updateDoc(workout), then getDoc, then setDoc or
-// deleteDoc on the exercise doc. The exercise triggers make both exact.
-test('updateExercise shape: workout doc updated first, exercise doc created after', async () => {
-  const id = 't-x-w0'
-  await db.doc(`usersData/t-x/workouts/${id}`).update({ exercises: [{ id: 'new' }] })
-  await sleep(200)
-  await db.doc(`usersData/t-x/exercises/${id}-new`).set({ name: 'row', workoutID: id })
-  assert.equal(await exerciseCount('t-x'), 411)
-  assert.deepEqual(await settledTotals('t-x', [41, 411]), [41, 411])
-
-  await db.doc(`usersData/t-x/workouts/${id}`).update({ exercises: [] })
-  await sleep(200)
-  await db.doc(`usersData/t-x/exercises/${id}-new`).delete()
-  assert.deepEqual(await settledTotals('t-x', [41, 410]), [41, 410])
-})
-
 test('import 41 x 10 with a 3 s gap between chunks (slow phone network)', async () => {
-  await importLike('t-y', 41, 10, 3000)
-  assert.deepEqual(await settledTotals('t-y', [41, 410]), [41, 410])
-})
-
-test('FIX: same slow import, chunks split on workout boundaries', async () => {
-  await importLike('t-z', 41, 10, 3000, true)
+  await importLike('t-z', 41, 10, 3000)
   assert.deepEqual(await settledTotals('t-z', [41, 410]), [41, 410])
 })
 
-test('FIX: edit as one batch (workout doc + exercise doc)', async () => {
+test('edit as one batch (workout doc + exercise doc)', async () => {
   await importLike('t-v', 2, 3)
   assert.deepEqual(await settledTotals('t-v', [2, 6]), [2, 6])
   const b = db.batch()
@@ -352,8 +315,7 @@ test('deleteWorkout shape (one batch): totals drop', async () => {
 })
 
 test('10-exercise workout save settles exact', async () => {
-  // One new-client batch: the workout doc and 10 exercise docs fire 11
-  // recount transactions on one profile doc.
+  // One batch: the workout doc and its 10 exercise docs.
   const b = db.batch()
   b.set(db.doc('usersData/t-t/workouts/t-t-w0'), { id: 't-t-w0', name: 'push', date: 1, exercises: [] })
   for (let e = 0; e < 10; e++) {

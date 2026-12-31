@@ -115,8 +115,6 @@ const completeSignup = async (user: User) => {
     username,
     totalWorkouts: 0,
     totalExercises: 0,
-    // Old tabs read lastActive until the cleanup PR removes it.
-    lastActive: createdAt,
     lastActiveAt: serverTimestamp(),
   })
 

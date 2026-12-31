@@ -7,7 +7,6 @@ import {
 } from 'firebase/firestore'
 import { getAnalytics } from 'firebase/analytics'
 import { connectAuthEmulator, getAuth } from 'firebase/auth'
-import { connectFunctionsEmulator, getFunctions } from 'firebase/functions'
 
 // Your web app's Firebase configuration
 // For Firebase JS SDK v7.20.0 and later, measurementId is optional
@@ -23,7 +22,6 @@ const firebaseConfig = {
 
 // Initialize Firebase
 export const app = initializeApp(firebaseConfig)
-export const firebaseFunctions = getFunctions()
 export const auth = getAuth(app)
 
 // `npm run dev:emu` sets this, and nothing else does. The ports match
@@ -47,6 +45,5 @@ export const db = initializeFirestore(
 if (emulatorsOn) {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
   connectFirestoreEmulator(db, '127.0.0.1', 8085)
-  connectFunctionsEmulator(firebaseFunctions, '127.0.0.1', 5001)
 }
 export const analytics = emulatorsOn ? null : getAnalytics(app)

@@ -49,7 +49,6 @@ export type UserProfileDataType = {
   username: string
   totalWorkouts: number
   totalExercises: number
-  lastActive?: number
   // How many times they've changed their username.
   usernameChanges?: number
 }

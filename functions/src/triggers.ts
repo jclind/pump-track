@@ -1,11 +1,6 @@
 // Firestore triggers for friend emails, friend counts, and workout totals.
 // Row 7 of the backend overhaul plan, from the prototype's triggers.ts.
-// They deploy with the PR 9 callables at cutover step 5.
-import {
-  onDocumentCreated,
-  onDocumentDeleted,
-  onDocumentWritten,
-} from 'firebase-functions/v2/firestore'
+import { onDocumentWritten } from 'firebase-functions/v2/firestore'
 import * as logger from 'firebase-functions/logger'
 import { getFirestore, DocumentData, Firestore } from 'firebase-admin/firestore'
 import { getAuth } from 'firebase-admin/auth'
@@ -44,8 +39,7 @@ const isPermanent = (e: unknown) =>
   (e as { code?: unknown })?.code === 'auth/user-not-found'
 
 // The profile holds the username. Older accounts may only have it in the
-// usernames collection, so fall back to the doc whose uid matches, the same
-// way lookupUsername in callables.ts does.
+// usernames collection, so fall back to the doc whose uid matches.
 const senderUsername = async (uid: string) => {
   const profile = await db().doc(`userProfileData/${uid}`).get()
   const fromProfile = profile.data()?.username
@@ -165,26 +159,10 @@ export const onFriendshipWritten = onDocumentWritten(
     await handleFriendshipChange(event.id, event.data?.before.data(), event.data?.after.data())
   })
 
+// Counts exercises too. The client always writes a workout doc in the same
+// batch as its exercise docs, so no exercise trigger is needed.
 export const onWorkoutWritten = onDocumentWritten(
   { ...TRIGGER_OPTS, document: 'usersData/{uid}/workouts/{workoutId}' },
-  async event => {
-    if (isStaleEvent(event)) return
-    await recountWorkouts(event.params.uid)
-  })
-
-// The two exercise triggers exist for old tabs. Their updateExercise writes
-// the exercise doc after the workout doc, and their import can put exercise
-// docs in a later batch than the workout. An exercise update never changes a
-// count, so updates don't trigger. PR 15 deletes both.
-export const onExerciseCreated = onDocumentCreated(
-  { ...TRIGGER_OPTS, document: 'usersData/{uid}/exercises/{exerciseId}' },
-  async event => {
-    if (isStaleEvent(event)) return
-    await recountWorkouts(event.params.uid)
-  })
-
-export const onExerciseDeleted = onDocumentDeleted(
-  { ...TRIGGER_OPTS, document: 'usersData/{uid}/exercises/{exerciseId}' },
   async event => {
     if (isStaleEvent(event)) return
     await recountWorkouts(event.params.uid)

@@ -3,6 +3,6 @@
   "include": ["src", "tests/client"],
   "exclude": [],
   "compilerOptions": {
-    "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"]
+    "types": ["node", "vite/client", "vitest/globals", "@testing-library/jest-dom"]
   }
 }

@@ -1,8 +1,6 @@
 rules_version = '2';
 
-// Target rules from the backend overhaul plan (PR row 5). Additive: every
-// path the 1.9.x client uses keeps working. firestore.freeze.rules is a copy
-// with friendship writes turned off, for a rollback. Change both together.
+// Target rules from the backend overhaul plan (PR rows 5 and 15).
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
@@ -21,10 +19,9 @@ service cloud.firestore {
 
     match /userProfileData/{userID} {
       allow read: if signedIn();
-      // The 1.9.x shape, plus an optional lastActiveAt. getAfter lets the
-      // sign-up batch write the usernames doc and the profile together. It
-      // also passes when the usernames doc already exists: the 1.9.x path
-      // (setUsername first) and the repair path in completeSignup.
+      // getAfter lets the sign-up batch write the usernames doc and the
+      // profile together. It also passes when the usernames doc already
+      // exists, the repair path in completeSignup.
       allow create: if signedIn()
         && me() == userID
         && isNewProfile(request.resource.data)
@@ -33,24 +30,12 @@ service cloud.firestore {
         && me() == userID
         && validProfileUpdate()
         && validRename();
-
-      // Old friend model, read by 1.9.x tabs until it is removed.
-      match /incomingFriendRequests/{friendUID} {
-        allow read: if request.auth.uid == userID;
-      }
-      match /outgoingFriendRequests/{friendUID} {
-        allow read: if request.auth.uid == userID;
-      }
-      match /friends/{friendUID} {
-        allow read: if request.auth.uid == userID;
-      }
     }
 
     // A name is claimed in the same commit that makes it the profile's
     // username, at sign-up or on a rename. Nobody can change or delete one, so
     // an old name keeps pointing at its account and its links keep working.
     // exists() sees the state before the commit, getAfter the state after it.
-    // setUsername still writes here with admin access for 1.9.x.
     match /usernames/{name} {
       allow get, list: if signedIn();
       allow create: if signedIn()
@@ -100,12 +85,12 @@ service cloud.firestore {
       allow delete: if signedIn() && me() in resource.data.users;
     }
 
-    // friendshipMigrations, migrationState, mail, outbox, and
-    // friendRequestEmailLog have no rule, so clients can't touch them.
+    // mail, outbox, and friendRequestEmailLog have no rule, so clients can't
+    // touch them.
   }
 
-  // Same checks as setUsername in functions/src/callables.ts, plus the
-  // character set usernameBase produces and a few names nobody may hold.
+  // The names Firestore accepts as a doc id, the character set usernameBase
+  // produces, and a few names nobody may hold.
   function validUsername(name) {
     return name.size() > 0 && name.size() <= 100
       && name.matches('^[a-z0-9_]+$')
@@ -123,7 +108,7 @@ service cloud.firestore {
 
   // Matches what signupWithGoogle in src/services/auth.ts writes.
   function isNewProfile(data) {
-    return data.keys().hasOnly(['createdAt', 'displayName', 'photoUrl', 'username', 'totalWorkouts', 'totalExercises', 'lastActive', 'lastActiveAt'])
+    return data.keys().hasOnly(['createdAt', 'displayName', 'photoUrl', 'username', 'totalWorkouts', 'totalExercises', 'lastActiveAt'])
       && data.keys().hasAll(['createdAt', 'displayName', 'photoUrl', 'username', 'totalWorkouts', 'totalExercises'])
       && data.createdAt is number
       && data.displayName is string
@@ -131,7 +116,6 @@ service cloud.firestore {
       && data.username is string
       && data.totalWorkouts == 0
       && data.totalExercises == 0
-      && (!('lastActive' in data) || data.lastActive is number)
       && (!('lastActiveAt' in data) || data.lastActiveAt == request.time);
   }
 

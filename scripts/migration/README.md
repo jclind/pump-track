@@ -5,6 +5,7 @@ These scripts move friend data from the old subcollections (`friends`, `incoming
 | Script | What it does |
 |---|---|
 | `backup.mjs --out <dir>` | Dumps `userProfileData`, `usernames`, `friendRequestEmailLog`, `usersData` (with subcollections), `friendships`, `friendshipMigrations`, and `migrationState` to JSON. Writes `counts.json` (per uid: workouts, exercises, most exercises in one workout) and `manifest.json`. Read-only. |
+| `remove-old-model.mjs [--apply]` | Deletes the old friend docs, `lastActive`, `friendshipMigrations`, and `migrationState`. A dry run unless `--apply`. Refuses if a pair was never migrated. |
 | `clean-usernames.mjs [--apply] [--names]` | Renames accounts that still have a sign-up name ending in seven digits. A dry run unless `--apply`. Old names stay with their owners. |
 | `migrate.mjs --dry-run` | Prints what `--apply` would write. |
 | `migrate.mjs --apply` | Builds pair docs with a marker per pair, then fixes profiles and title maps. After a `--reverse` it rebuilds every pair from the old model and prints `rebuild after reverse: N pair docs replaced, M deleted`. A leftover pair doc whose status changes is deleted and then created, never updated, so `onFriendshipWritten` sends no late "accepted" email. |
@@ -22,7 +23,7 @@ Reports name pairs and profiles by an 8-character hash, never by uid.
 
 - Every script runs against the Firestore emulator unless you pass `--prod`. Without `--prod` it needs `FIRESTORE_EMULATOR_HOST` and a `demo-` project.
 - `--prod` refuses to run while `FIRESTORE_EMULATOR_HOST` is set. It signs in with application-default credentials (`gcloud auth application-default login`) and uses the default project in `.firebaserc`, or `--project <id>`.
-- A `--prod` run that writes (`--apply`, `--reverse`, the recounts, `restore.mjs`) also needs `--backup <dir>`: a `backup.mjs --prod` folder for the same project, under 6 hours old. Dry runs, `--verify`, and `backup.mjs` don't.
+- A `--prod` run that writes (the recounts, `remove-old-model.mjs --apply`, `restore.mjs`) also needs `--backup <dir>`: a `backup.mjs --prod` folder for the same project, under 6 hours old. Dry runs, `--verify`, and `backup.mjs` don't.
 - `--stop-after N` (tests only) commits the first N pairs of `--apply`, or the first N writes of `--reverse`, and stops. It's refused with `--prod`.
 - `--pause-before-profiles` (tests only) makes `--apply` wait for a line on stdin after the pair writes. It's refused with `--prod`.
 - Keep backup folders outside every repo. They hold user data.
@@ -48,6 +49,8 @@ Stop if any `--verify` fails. Stop the emulator afterward; it keeps nothing.
 
 ## Cutover (plan §5.3)
 
+Done on 2026-12-09. `migrate.mjs` now refuses `--dry-run`, `--apply`, and both reverse modes with `--prod`.
+
 `PROJECT` is the default project in `.firebaserc`. `BACKUP` is a new folder outside the repo, like `../pump-backup-<date>`. Run each step as its own command, in a quiet evening window.
 
 1. `gcloud auth application-default login` with the account that owns the project. Only when the next steps are ready.
@@ -67,28 +70,23 @@ Stop if any `--verify` fails. Stop the emulator afterward; it keeps nothing.
    Then run `node scripts/migration/migrate.mjs --prod --reverse-dry-run`, which writes nothing. Its tally should list only `delete marker`. Anything else is a pair that changed since `--apply`, which `--verify` doesn't check. After an earlier rollback, deploy `firestore:rules` now.
 8. Merge the promotion PR from `main` into `prod`.
 9. Run the prod checks in plan §8.
-10. After two weeks with no calls to any old callable in `functions:log`, PR 15 runs `node scripts/migration/migrate.mjs --prod --recount-titles --backup <fresh backup>`.
+10. After two weeks with no calls to any old callable, remove the old model (below).
 
-## Rollback (plan §5.5)
+## Rollback
 
-Each step is its own command, in this order. Friend writes stop first, the data is reversed while nothing can change it, and only then do the old writers come back.
+Removing the old friend model (plan row 15) ends the rollback. The freeze rules, the old callables, and the ordered steps are in the repo at `92a0289`. They work from a checkout of that commit until `remove-old-model.mjs --prod --apply` runs. After that, only a restore from the backup brings the old docs back.
 
-1. Freeze friend writes: `npx firebase deploy --only firestore:rules --config firebase.freeze.json --project $PROJECT`.
-2. Wait 10 minutes, then send a request from a new-client tab between two test accounts. It must fail with "That request changed on another device."
-3. Back up: `node scripts/migration/backup.mjs --prod --out "$BACKUP"` (a new folder).
-4. Preview: `node scripts/migration/migrate.mjs --prod --reverse-dry-run`. Read the tally. If the cutover never reached step 7, it prints 0 writes besides `migrationState`.
-5. Reverse: `node scripts/migration/migrate.mjs --prod --reverse --backup "$BACKUP"`.
-6. Check: `node scripts/migration/migrate.mjs --prod --reverse-dry-run` prints 0 writes besides `migrationState`.
-7. Triggers off: `npx firebase functions:delete onFriendshipWritten onWorkoutWritten onExerciseCreated onExerciseDeleted --region us-central1 --project $PROJECT`.
-8. Old callables back, from a scratch worktree at `fb37c01`. The parentheses keep the shell in this checkout for the later steps:
-   ```sh
-   git worktree add /tmp/pump-rollback fb37c01
-   npm ci --prefix /tmp/pump-rollback/functions
-   (cd /tmp/pump-rollback && "$OLDPWD/node_modules/.bin/firebase" deploy --only functions:addFriend,functions:acceptFriendRequest,functions:removeFriend,functions:removeIncomingRequest,functions:removeOutgoingRequest,functions:getFriendshipStatus,functions:getSuggestedFriends,functions:getUsersFriendData,functions:setUsername,functions:updateActivity,functions:updateTotalWorkoutsAndExercises --project $PROJECT)
-   ```
-9. Old client back: in Netlify, publish the last `prod` deploy from before the cutover (1.9.5, `0741cf5`), or revert the promotion PR. Not `fb37c01`: that commit is right for the functions in step 8, but its client is older. The freeze rules let only the owner read `friends`, so 1.9.5 shows an error in place of the friend count on someone else's profile.
-10. Totals: wait 2 minutes, then `node scripts/migration/migrate.mjs --prod --recount-profiles --totals-only --backup "$BACKUP"` (take a new backup first if it's over 6 hours old). Run it again a day later.
-11. The freeze rules stay until the next cutover's step 7. Deploy `fb37c01`'s rules with `--only firestore:rules` only if a rules bug caused the rollback.
-12. `friendships` docs stay in place, unused. The next `--apply` sees `lastRun: 'reverse'` and rebuilds every pair from the old model.
-13. `git worktree remove /tmp/pump-rollback`.
-14. Last resort: `node scripts/migration/restore.mjs <backup dir> --only userProfileData,usernames --prod --backup <fresh backup of the current state>`.
+## Removing the old model (plan row 15)
+
+Each step is its own command. `BACKUP` is a new folder outside the repo.
+
+1. Merge to `main`, then the promotion PR into `prod`. Wait until Netlify has published it. The client before this one writes `lastActive` at sign-up, and step 2's rules refuse that, so the client goes first.
+2. Compare the live ruleset with `git show 92a0289:firestore.rules`. If they match, `npx firebase deploy --only firestore:rules --project $PROJECT`.
+3. `npx firebase functions:delete addFriend acceptFriendRequest removeFriend removeIncomingRequest removeOutgoingRequest getFriendshipStatus getSuggestedFriends getUsersFriendData setUsername updateActivity updateTotalWorkoutsAndExercises onExerciseCreated onExerciseDeleted --region us-central1 --project $PROJECT`. `onWorkoutWritten`, `onFriendshipWritten`, and `processOutbox` stay.
+4. `node scripts/migration/backup.mjs --prod --out "$BACKUP"`.
+5. `node scripts/migration/migrate.mjs --prod --verify` must print `verify OK`.
+6. `node scripts/migration/remove-old-model.mjs --prod`, a dry run. Read the tally.
+7. `node scripts/migration/remove-old-model.mjs --prod --apply --backup "$BACKUP"`.
+8. `node scripts/migration/migrate.mjs --prod --recount-titles --backup "$BACKUP"`.
+9. `node scripts/migration/migrate.mjs --prod --verify --counts "$BACKUP/counts.json" --allow-drop 3`.
+10. `npx firebase ext:uninstall firestore-send-email --project $PROJECT`. Only the old callables wrote `mail`, and it can't be uninstalled after 2027-03-31. `processOutbox` sends today's emails and isn't part of it.

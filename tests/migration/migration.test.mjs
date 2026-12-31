@@ -332,16 +332,18 @@ test('rerun of --apply writes 0', async () => {
   assert.match(ok(migrate('--dry-run')), /^0 writes \(/m)
 })
 
-test('--stop-after is refused with --prod', () => {
-  const r = migrate('--apply', '--stop-after', '1', '--prod')
-  assert.equal(r.code, 2)
-  assert.match(r.out, /refused with --prod/)
+test('--prod refuses every mode that needs the old model', () => {
+  for (const mode of ['--dry-run', '--apply', '--reverse', '--reverse-dry-run']) {
+    const r = migrate(mode, '--prod')
+    assert.equal(r.code, 2)
+    assert.match(r.out, /the old friend model was removed/)
+  }
 })
 
 test('--prod refuses to write without a fresh backup', () => {
   const env = { ...process.env }
   delete env.FIRESTORE_EMULATOR_HOST
-  const r = spawnSync(process.execPath, ['scripts/migration/migrate.mjs', '--apply', '--prod', '--project', 'demo-pump-track'], { cwd: ROOT, encoding: 'utf8', env })
+  const r = spawnSync(process.execPath, ['scripts/migration/migrate.mjs', '--recount-titles', '--prod', '--project', 'demo-pump-track'], { cwd: ROOT, encoding: 'utf8', env })
   assert.equal(r.status, 2)
   assert.match(r.stderr, /need --backup/)
 })
