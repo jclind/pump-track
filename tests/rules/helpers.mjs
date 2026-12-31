@@ -16,7 +16,6 @@ export const profileData = (username, extra = {}) => ({
   username,
   totalWorkouts: 0,
   totalExercises: 0,
-  lastActive: 1700000000000,
   ...extra,
 })
 

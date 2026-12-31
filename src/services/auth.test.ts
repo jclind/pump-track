@@ -191,7 +191,6 @@ describe('signupWithGoogle', () => {
       username: 'samlee',
       totalWorkouts: 0,
       totalExercises: 0,
-      lastActive: new Date(T1).getTime(),
       lastActiveAt: 'SERVER_TIME',
     })
   })
