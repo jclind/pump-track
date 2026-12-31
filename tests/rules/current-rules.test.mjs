@@ -1,8 +1,6 @@
-// Pins what the 1.9.x client relies on in firestore.rules, so a rules change
-// that breaks an old tab shows up as a failing test. Two cases changed with
-// the target rules (backend overhaul plan, PR row 5): owners may now update
-// three profile fields, and usernames need sign-in to read. Run with
-// `npm run test:rules`.
+// The base cases for firestore.rules: who reads and writes usersData,
+// profiles, and usernames, and that the old friend model's paths are closed.
+// Run with `npm run test:rules`.
 import { test, before, beforeEach, after } from 'node:test'
 import { assertSucceeds, assertFails } from '@firebase/rules-unit-testing'
 import { doc, setDoc, getDoc, getDocs, deleteDoc, collection } from 'firebase/firestore'
@@ -50,11 +48,10 @@ test('profile: owner creates with isNewProfile and an owned username', async () 
   await admin(f => setDoc(doc(f, 'usernames', 'carolname'), { uid: C }))
   await assertSucceeds(setDoc(doc(db(C), 'userProfileData', C), profileData('carolname')))
 })
-test('profile: create without lastActive passes', async () => {
+// Older clients wrote lastActive at sign-up.
+test('profile: create with lastActive refused', async () => {
   await admin(f => setDoc(doc(f, 'usernames', 'carolname'), { uid: C }))
-  const data = profileData('carolname')
-  delete data.lastActive
-  await assertSucceeds(setDoc(doc(db(C), 'userProfileData', C), data))
+  await assertFails(setDoc(doc(db(C), 'userProfileData', C), profileData('carolname', { lastActive: 1700000000000 })))
 })
 test('profile: create without a usernames doc refused', () =>
   assertFails(setDoc(doc(db(C), 'userProfileData', C), profileData('carolname'))))
@@ -77,33 +74,17 @@ test('profile: owner delete refused', async () => {
   await assertFails(deleteDoc(doc(db(A), 'userProfileData', A)))
 })
 
-// ---------- friend request and friend subcollections ----------
-for (const sub of ['incomingFriendRequests', 'outgoingFriendRequests']) {
-  test(`${sub}: owner-only read`, async () => {
+// ---------- the old friend model, removed ----------
+for (const sub of ['friends', 'incomingFriendRequests', 'outgoingFriendRequests']) {
+  test(`${sub}: old path denied, owner included`, async () => {
     await admin(f => setDoc(doc(f, 'userProfileData', A, sub, B), { uid: B }))
-    await assertSucceeds(getDoc(doc(db(A), 'userProfileData', A, sub, B)))
-    await assertSucceeds(getDocs(collection(db(A), 'userProfileData', A, sub)))
-    await assertFails(getDoc(doc(db(B), 'userProfileData', A, sub, B)))
-    await assertFails(getDocs(collection(db(C), 'userProfileData', A, sub)))
-    await assertFails(getDoc(doc(anon(), 'userProfileData', A, sub, B)))
-  })
-  test(`${sub}: client write refused, owner included`, async () => {
-    await assertFails(setDoc(doc(db(A), 'userProfileData', A, sub, B), { uid: B }))
-    await assertFails(setDoc(doc(db(B), 'userProfileData', A, sub, B), { uid: B }))
+    for (const f of [db(A), db(B), anon()]) {
+      await assertFails(getDoc(doc(f, 'userProfileData', A, sub, B)))
+      await assertFails(getDocs(collection(f, 'userProfileData', A, sub)))
+      await assertFails(setDoc(doc(f, 'userProfileData', A, sub, 'x'), { uid: B }))
+    }
   })
 }
-test('friends: owner-only read', async () => {
-  await admin(f => setDoc(doc(f, 'userProfileData', A, 'friends', B), { uid: B }))
-  await assertSucceeds(getDocs(collection(db(A), 'userProfileData', A, 'friends')))
-  await assertFails(getDocs(collection(db(C), 'userProfileData', A, 'friends')))
-  await assertFails(getDoc(doc(db(B), 'userProfileData', A, 'friends', B)))
-})
-test('friends: signed-out read refused', () =>
-  assertFails(getDocs(collection(anon(), 'userProfileData', A, 'friends'))))
-test('friends: client write refused, owner included', async () => {
-  await assertFails(setDoc(doc(db(A), 'userProfileData', A, 'friends', B), { uid: B }))
-  await assertFails(setDoc(doc(db(B), 'userProfileData', A, 'friends', B), { uid: B }))
-})
 
 // ---------- usernames ----------
 test('usernames: readable signed in, refused signed out', async () => {

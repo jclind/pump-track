@@ -144,10 +144,6 @@ test('reserved __x__ name refused (Firestore itself, INVALID_ARGUMENT)', async (
 })
 test('profile with numFriends refused at sign-up', () =>
   assertFails(newBatch(db('dave'), 'dave', 'dave1', { numFriends: 0 }).commit()))
-test('1.9.1 path: setUsername (admin) then client setDoc profile', async () => {
-  await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'usernames', 'frank0000001'), { uid: 'frank' }))
-  await assertSucceeds(setDoc(doc(db('frank'), 'userProfileData', 'frank'), profileData('frank0000001')))
-})
 test('repair path: usernames doc exists from an earlier run, profile missing', async () => {
   await env.withSecurityRulesDisabled(c => setDoc(doc(c.firestore(), 'usernames', 'gina1'), { uid: 'gina' }))
   const f = db('gina')

@@ -1,6 +1,0 @@
-{
-  "firestore": {
-    "rules": "firestore.freeze.rules",
-    "indexes": "firestore.indexes.json"
-  }
-}

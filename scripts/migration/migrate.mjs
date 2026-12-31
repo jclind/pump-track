@@ -16,6 +16,11 @@ let picked = MODES.filter(m => flag(m))
 if (picked.includes('--reverse-dry-run')) picked = picked.filter(m => m !== '--reverse')
 if (picked.length !== 1) die(`pass exactly one of ${MODES.join(', ')}`)
 const mode = picked[0]
+// Row 15 removes the old model. Without its docs and markers, --apply would
+// see every migrated pair as a leftover and delete the friendship.
+if (isProd && ['--dry-run', '--apply', '--reverse', '--reverse-dry-run'].includes(mode)) {
+  die(`${mode} is over for --prod: the old friend model was removed (README.md, Rollback)`)
+}
 const stopAfter = option('--stop-after')
 if (stopAfter !== undefined) {
   if (isProd) die('--stop-after is for tests and is refused with --prod')

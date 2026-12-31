@@ -1,6 +1,6 @@
 {
   "name": "pump-track",
-  "version": "1.12.1",
+  "version": "1.12.2",
   "private": true,
   "dependencies": {
     "@emotion/react": "^11.11.1",
@@ -28,6 +28,7 @@
     "@opentelemetry/core": "^2.11.0",
     "csv-parse": "^7.0.2",
     "stream-json": "^3.7.0",
+    "tar": "^8.0.2",
     "gaxios": {
       "uuid": "^11.1.1"
     }

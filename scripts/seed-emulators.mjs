@@ -104,7 +104,6 @@ for (const u of users) {
     username: u.username,
     totalWorkouts: u.workouts.length,
     totalExercises: numExercises,
-    lastActive: now - DAY,
     lastActiveAt: Timestamp.fromMillis(now - DAY),
   })
   await batch.commit()
@@ -142,7 +141,6 @@ for (const [i, [displayName, totalWorkouts, kind]] of PEOPLE.entries()) {
     username,
     totalWorkouts,
     totalExercises: totalWorkouts * 3,
-    lastActive: now - (i + 2) * DAY,
     lastActiveAt: Timestamp.fromMillis(now - (i + 2) * DAY),
   })
   if (kind) {

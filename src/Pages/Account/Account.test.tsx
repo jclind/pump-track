@@ -23,7 +23,6 @@ const setStatus = (status: FriendsStatusType) =>
 vi.mock('../../services/firestore', () => ({
   auth: { currentUser: null },
   db: {},
-  firebaseFunctions: {},
 }))
 vi.mock('../../services/auth', () => ({
   getUserData: vi.fn(async () => null),

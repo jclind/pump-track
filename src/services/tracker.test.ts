@@ -20,13 +20,8 @@ vi.mock('firebase/firestore', () => fake.module)
 vi.mock('./firestore', () => ({
   auth: { currentUser: { uid: 'u1' } },
   db: {},
-  firebaseFunctions: {},
 }))
 vi.mock('./auth', () => ({ updateUserActivity: async () => {} }))
-const callable = vi.hoisted(() => vi.fn())
-vi.mock('firebase/functions', () => ({
-  httpsCallable: () => callable,
-}))
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }))
 
 type TitleCounts = Record<string, number>
@@ -67,7 +62,6 @@ beforeEach(() => {
   fake.state.openAfter = null
   fake.state.commits = 0
   fake.openCommits.length = 0
-  callable.mockClear()
   setOnline(true)
 })
 
@@ -405,20 +399,6 @@ describe('chunks on workout boundaries', () => {
       expect.stringContaining("Import didn't save"),
       expect.anything()
     )
-  })
-})
-
-describe('no totals callable', () => {
-  it('saves, imports, edits, and deletes without calling a function', async () => {
-    const saved = await addWorkout('push', [{ id: 'e1', text: 'bench 135 5' }])
-    const [stored] = await importWorkouts([workout('legs', ['squat 225 5'])])
-    await updateExercise(
-      stored,
-      parseExercise('row 100 5', stored.exercises[0].id)
-    )
-    await deleteWorkout(saved!.id)
-
-    expect(callable).not.toHaveBeenCalled()
   })
 })
 
